@@ -6,6 +6,10 @@
 // An invisible head shape (a box) writes only depth, so the temple on the far side
 // of the head is hidden when the head turns.
 //
+// The front is as wide as the chosen frame, but the temples and the head
+// shape belong to the head: their sizes are in mm of the fitted head and do
+// not grow with a wider frame. setFrameWidth() converts them to frame widths.
+//
 // The temples end where their image starts to bend down: that hook sits
 // behind the ear, where the camera cannot see it. Drawn, it hung over the
 // ear on a turned head, and on a face looking ahead it was squeezed into a
@@ -14,23 +18,28 @@
 // a temple seen almost edge-on fades out instead of flickering.
 
 import * as THREE from 'three';
+import { GLASSES_DEFAULTS } from './pose.js';
 
 export const MODEL_DEFAULTS = Object.freeze({
-    // Temple length as a multiple of the frame width, for the whole image.
-    templeLength: 0.95,
+    // Length of the whole temple image in mm, hinge to tip.
+    templeLengthMm: 128,
     // Share of the temple image, from the hinge, that is drawn: up to where
-    // the temple bends down behind the ear (about 0.74 frame widths).
+    // the temple bends down behind the ear, 100 mm behind the front. That is
+    // where it ended in the live test at 0945815 (frame 136 mm), next to the ear.
     templeEnd: 0.78,
     // A temple fades out below this angle (degrees) between its plane and
     // the line of sight; it is gone at the first value, fully there at the second.
     templeFade: Object.freeze([2, 6]),
-    // Head shape that hides the far temple when the head turns: a box in frame
-    // widths, in the model's frame (x right, y up, z towards the viewer,
-    // origin at the frame centre). A face is flat in front and wide right
-    // behind it, which a box matches better than an ellipsoid. It stays inside
-    // the temples (|x| < 0.5), so it never hides the near temple, and behind
-    // the front of the frame (z < 0); it is longer than the temples.
-    occluder: Object.freeze({ centre: [0, -0.12, -0.71], size: [0.96, 1.15, 1.18] })
+    // Head shape that hides the far temple when the head turns: a box in mm,
+    // in the model's frame (x right, y up, z towards the viewer, origin at the
+    // frame centre). A face is flat in front and wide right behind it, which a
+    // box matches better than an ellipsoid. It is behind the front of the
+    // frame (z < 0) and longer than the temples. It is as wide as the head
+    // at the ears (153 mm on the reference face), but kept `occluderGapMm`
+    // inside the temples, so it never hides the near temple; the temples
+    // rest against the head, so with most frames the gap decides.
+    occluder: Object.freeze({ centre: [0, -16, -92], size: [153, 149, 153] }),
+    occluderGapMm: 3
 });
 
 function loadTexture(loader, url, anisotropy) {
@@ -77,6 +86,7 @@ export class GlassesRenderer {
         this.glasses.visible = false;
         this.scene.add(this.glasses);
         this.showOccluder = false;
+        this.frameWidthMm = GLASSES_DEFAULTS.frameWidthMm;
     }
 
     /** Load the front, left and right images (left/right: the wearer's sides, seen from outside). */
@@ -96,14 +106,13 @@ export class GlassesRenderer {
         const frontMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, frontHeight), material(front));
         this.glasses.add(frontMesh);
 
-        // The temple images have the hinge at the top; line it up with the top of the frame.
-        const length = this.model.templeLength;
+        this.frontHeight = frontHeight;
         const end = this.model.templeEnd;
-        const templeY = (tex) => frontHeight / 2 - (aspect(tex) * length) / 2;
-        // A plane for the part of the temple image from the hinge to `end`;
-        // hingeAtLeft says on which side of the image the hinge is.
+        // A plane for the part of the temple image from the hinge to `end`,
+        // for a temple 1 unit long (scaled in setFrameWidth); hingeAtLeft says
+        // on which side of the image the hinge is.
         const templeGeometry = (tex, hingeAtLeft) => {
-            const geometry = new THREE.PlaneGeometry(length * end, aspect(tex) * length);
+            const geometry = new THREE.PlaneGeometry(end, aspect(tex));
             const uv = geometry.attributes.uv;
             for (let i = 0; i < uv.count; i++) {
                 const u = uv.getX(i);
@@ -116,28 +125,51 @@ export class GlassesRenderer {
         // hinge on the left, so the texture runs from front to back.
         const leftMesh = new THREE.Mesh(templeGeometry(left, true), material(left));
         leftMesh.rotation.y = Math.PI / 2;
-        leftMesh.position.set(0.5, templeY(left), -length * end / 2);
+        leftMesh.userData = { side: 1, aspect: aspect(left) };
         this.glasses.add(leftMesh);
 
         // The wearer's right temple: hinge on the right of its image.
         const rightMesh = new THREE.Mesh(templeGeometry(right, false), material(right));
         rightMesh.rotation.y = -Math.PI / 2;
-        rightMesh.position.set(-0.5, templeY(right), -length * end / 2);
+        rightMesh.userData = { side: -1, aspect: aspect(right) };
         this.glasses.add(rightMesh);
         this.temples = [leftMesh, rightMesh];
 
-        this.occluderMaterial = new THREE.MeshBasicMaterial({ colorWrite: false });
-        const { centre, size } = this.model.occluder;
-        const box = new THREE.BoxGeometry(...size);
-        const occluder = new THREE.Mesh(box, this.occluderMaterial);
-        occluder.position.set(...centre);
-        occluder.renderOrder = -1; // write depth before the glasses are drawn
-        this.glasses.add(occluder);
+        // A unit box, scaled in setFrameWidth.
+        const box = new THREE.BoxGeometry(1, 1, 1);
+        this.occluder = new THREE.Mesh(box, new THREE.MeshBasicMaterial({ colorWrite: false }));
+        this.occluder.renderOrder = -1; // write depth before the glasses are drawn
+        this.glasses.add(this.occluder);
         // Debug outline of the same box; the box itself stays invisible.
         this.occluderOutline = new THREE.Mesh(box, new THREE.MeshBasicMaterial({ color: 0x00ffff, wireframe: true }));
-        this.occluderOutline.position.set(...centre);
         this.occluderOutline.visible = false;
         this.glasses.add(this.occluderOutline);
+        this.setFrameWidth(this.frameWidthMm);
+    }
+
+    /**
+     * Total frame width in mm. The front is the frame, one unit wide; the
+     * temples and the head shape are in mm of the head, so in frame widths
+     * they get shorter when the frame gets wider.
+     */
+    setFrameWidth(mm) {
+        this.frameWidthMm = mm;
+        if (!this.temples) return;
+        const perMm = 1 / mm;
+        const length = this.model.templeLengthMm * perMm;
+        const end = this.model.templeEnd;
+        for (const temple of this.temples) {
+            const { side, aspect: templeAspect } = temple.userData;
+            temple.scale.setScalar(length);
+            // Hinge at the frame's end, temple top level with the frame top.
+            temple.position.set(side * 0.5, this.frontHeight / 2 - (templeAspect * length) / 2, -length * end / 2);
+        }
+        const { centre, size } = this.model.occluder;
+        const width = Math.min(size[0], mm - 2 * this.model.occluderGapMm);
+        for (const box of [this.occluder, this.occluderOutline]) {
+            box.scale.set(width * perMm, size[1] * perMm, size[2] * perMm);
+            box.position.set(centre[0] * perMm, centre[1] * perMm, centre[2] * perMm);
+        }
     }
 
     /** Match the video's size in pixels. */

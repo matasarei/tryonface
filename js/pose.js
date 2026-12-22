@@ -27,15 +27,7 @@
 //   R = Ry(-yaw) * Rx(-pitch) * Rz(roll)
 // with the usual right-handed axis rotations.
 
-import { FIT_POINTS, MODEL_EYE_SPAN } from './face-model.js';
-
-export const LANDMARKS = Object.freeze({
-    RIGHT_EYE_OUTER: 33,   // subject's right eye, outer corner (image left)
-    LEFT_EYE_OUTER: 263,   // subject's left eye, outer corner (image right)
-    NOSE_BRIDGE: 168,      // between the eyes, where the glasses rest
-    FOREHEAD: 10,
-    CHIN: 152
-});
+import { FIT_POINTS } from './face-model.js';
 
 // The face mesh has 468 points, 478 with the iris points.
 export const MIN_LANDMARK_COUNT = 468;
@@ -44,11 +36,12 @@ export const GLASSES_DEFAULTS = Object.freeze({
     // Total frame width in mm, the widest point of the front, which is the
     // full width of glasses/front.png. It is scaled by the fitted head (pixels
     // per cm of the reference face, a head of average adult size), not by the
-    // eye corners. 136 mm is the top of the "L" band (133-136 mm) of the
-    // LensCrafters size advisor (S 125-128, M 129-132, XL 137-140 mm). The
-    // previous 1.45 x eye span came to 129 mm on the reference face, an "M",
-    // and looked smaller than the user's own glasses in the live test.
-    frameWidthMm: 136,
+    // eye corners. 150 mm was chosen in a live test, against real glasses on a
+    // real face: because the scale assumes an average head, the right number
+    // depends on the wearer's head as much as on the frame. Size guides give
+    // 129-140 mm for medium to extra-large frames (LensCrafters size advisor),
+    // which looked too small at 136 mm.
+    frameWidthMm: 150,
     // Extra offset of the frame centre in the face frame, in mm:
     // x towards the subject's left, y down, z into the head.
     offset: Object.freeze({ x: 0, y: 0, z: 0 })
@@ -156,51 +149,6 @@ export function estimatePose(landmarks, width, height) {
         return null;
     }
     return { anchor: fit.translation, pxPerCm, ...axes, ...anglesFromAxes(axes), fitError: fit.error };
-}
-
-/**
- * The pose the way it was measured before the rigid fit: axes from the outer
- * eye corners and the forehead-to-chin line, size from the eye corners. It
- * moves with every blink and every opening of the mouth. Kept only so the
- * debug view and the tests can show the difference.
- */
-export function estimatePoseFromEyeCorners(landmarks, width, height) {
-    if (!validInput(landmarks, width, height)) {
-        return null;
-    }
-    const p = (index) => toPixels(landmarks[index], width, height);
-    const rightEye = p(LANDMARKS.RIGHT_EYE_OUTER);
-    const leftEye = p(LANDMARKS.LEFT_EYE_OUTER);
-    const bridge = p(LANDMARKS.NOSE_BRIDGE);
-    const forehead = p(LANDMARKS.FOREHEAD);
-    const chin = p(LANDMARKS.CHIN);
-
-    const span = sub(leftEye, rightEye);
-    const eyeSpan = length(span);
-    if (!(eyeSpan > EPSILON)) {
-        return null;
-    }
-    const xAxis = scale(span, 1 / eyeSpan);
-    const down = sub(chin, forehead);
-    const yRaw = sub(down, scale(xAxis, dot(down, xAxis)));
-    const yLength = length(yRaw);
-    if (!(yLength > EPSILON)) {
-        return null;
-    }
-    const yAxis = scale(yRaw, 1 / yLength);
-    const zAxis = cross(xAxis, yAxis);
-    const axes = { xAxis, yAxis, zAxis };
-
-    const eyeMiddle = scale(add(leftEye, rightEye), 0.5);
-    const d = sub(eyeMiddle, bridge);
-    const anchor = add(bridge, add(scale(xAxis, dot(d, xAxis)), scale(yAxis, dot(d, yAxis))));
-
-    const values = [...anchor, ...xAxis, ...yAxis, ...zAxis, eyeSpan];
-    if (!values.every(Number.isFinite)) {
-        return null;
-    }
-    // Scale as if the eye corners were those of the reference face.
-    return { anchor, pxPerCm: eyeSpan / MODEL_EYE_SPAN, ...axes, ...anglesFromAxes(axes) };
 }
 
 function validInput(landmarks, width, height) {
@@ -367,13 +315,4 @@ export function placeGlasses(pose, options = {}) {
         c[0], c[1], c[2], 1
     ];
     return { width, centre, matrix };
-}
-
-/** Apply a column-major 4x4 matrix to a point. */
-export function transformPoint(matrix, p) {
-    return [
-        matrix[0] * p[0] + matrix[4] * p[1] + matrix[8] * p[2] + matrix[12],
-        matrix[1] * p[0] + matrix[5] * p[1] + matrix[9] * p[2] + matrix[13],
-        matrix[2] * p[0] + matrix[6] * p[1] + matrix[10] * p[2] + matrix[14]
-    ];
 }

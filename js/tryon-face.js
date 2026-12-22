@@ -9,7 +9,7 @@ import { FaceTracker } from './tracker.js';
 import { GlassesRenderer } from './renderer.js';
 import { DebugView, FrameStats, MotionStats } from './debug.js';
 import { FilterBank, POSE_SMOOTHING } from './filter.js';
-import { estimatePose, estimatePoseFromEyeCorners, placeGlasses, poseFromAngles, GLASSES_DEFAULTS } from './pose.js';
+import { estimatePose, placeGlasses, poseFromAngles, GLASSES_DEFAULTS } from './pose.js';
 
 export const STATUS = Object.freeze({
     LOADING: 'loading',
@@ -50,8 +50,8 @@ export class TryOnFace {
         this.filters = new FilterBank(POSE_SMOOTHING);
         this.stats = new FrameStats();
         // Debug: how far the glasses moved in the last second, as drawn
-        // (smoothed), straight from the fit, and with the old eye-corner method.
-        this.motion = { drawn: new MotionStats(), fit: new MotionStats(), eyeCorners: new MotionStats() };
+        // (smoothed) and straight from the fit.
+        this.motion = { drawn: new MotionStats(), fit: new MotionStats() };
         this.debug = new DebugView(options.debugCanvas, options.debugPanel);
         this.renderer = null;
         this.tracker = null;
@@ -77,6 +77,7 @@ export class TryOnFace {
         this.setStatus(STATUS.LOADING);
         try {
             this.renderer = new GlassesRenderer(this.options.overlay);
+            this.renderer.setFrameWidth(this.glassesOptions.frameWidthMm);
             const [tracker] = await Promise.all([
                 FaceTracker.create(),
                 this.renderer.load(this.options.glasses)
@@ -148,6 +149,7 @@ export class TryOnFace {
     /** Total frame width in mm (size control). */
     setFrameWidth(mm) {
         this.glassesOptions.frameWidthMm = mm;
+        if (this.renderer) this.renderer.setFrameWidth(mm);
     }
 
     /** Move the frame down the face (negative: up), in mm (height control). */
@@ -223,9 +225,7 @@ export class TryOnFace {
         let pose = estimatePose(result.landmarks, this.width, this.height);
         let placement = null;
         if (this.debug.enabled) {
-            const old = estimatePoseFromEyeCorners(result.landmarks, this.width, this.height);
             this.motion.fit.add(now, pose && placeGlasses(pose, this.glassesOptions));
-            this.motion.eyeCorners.add(now, old && placeGlasses(old, this.glassesOptions));
         }
         if (pose) {
             if (this.smoothing) {
@@ -260,8 +260,7 @@ export class TryOnFace {
                 frameWidthMm: this.glassesOptions.frameWidthMm,
                 motion: {
                     drawn: this.motion.drawn.summary(),
-                    fit: this.motion.fit.summary(),
-                    eyeCorners: this.motion.eyeCorners.summary()
+                    fit: this.motion.fit.summary()
                 }
             });
         }

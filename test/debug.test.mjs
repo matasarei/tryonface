@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MotionStats } from '../js/debug.js';
-import { placeGlasses, poseFromAngles } from '../js/pose.js';
+import { placeGlasses, poseFromAngles, GLASSES_DEFAULTS } from '../js/pose.js';
 
 const DEG = Math.PI / 180;
 const place = ({ x = 320, y = 240, pxPerCm = 10, yaw = 0, pitch = 0, roll = 0 } = {}) =>
@@ -26,7 +26,7 @@ test('peak-to-peak movement over the last second', () => {
     stats.add(1900, place({ x: 321 }));
     const m = stats.summary();
     assert.ok(Math.abs(m.centre - 5) < 1e-9, `centre ${m.centre}`);
-    assert.ok(Math.abs(m.width - 0.2 * 13.6) < 1e-9, `width ${m.width}`);
+    assert.ok(Math.abs(m.width - 0.02 * GLASSES_DEFAULTS.frameWidthMm) < 1e-9, `width ${m.width}`);
     assert.ok(Math.abs(m.rotation - 2) < 1e-6, `rotation ${m.rotation}`);
 });
 

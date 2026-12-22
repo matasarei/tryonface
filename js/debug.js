@@ -2,11 +2,10 @@
 // plus frame rate and tracking time. Text goes into an HTML panel, not onto
 // the canvas, because the canvas is mirrored together with the video.
 
-import { LANDMARKS, add, scale, sub, length, dot } from './pose.js';
+import { add, scale, sub, length, dot } from './pose.js';
 import { FIT_POINTS } from './face-model.js';
 
 const FIT_INDICES = FIT_POINTS.map((p) => p.index);
-const EYE_CORNERS = [LANDMARKS.RIGHT_EYE_OUTER, LANDMARKS.LEFT_EYE_OUTER];
 const WINDOW_MS = 1000;
 
 export class FrameStats {
@@ -135,8 +134,7 @@ export class DebugView {
         for (const p of landmarks) {
             ctx.fillRect(p.x * w - 1, p.y * h - 1, 2, 2);
         }
-        // Yellow: the points the pose is fitted to. Red: the eye corners,
-        // which the pose no longer uses (they move when you blink).
+        // Yellow: the points the pose is fitted to.
         const dots = (indices, colour, radius) => {
             ctx.fillStyle = colour;
             for (const index of indices) {
@@ -148,7 +146,6 @@ export class DebugView {
             }
         };
         dots(FIT_INDICES, 'rgba(255, 220, 0, 0.95)', 3.5);
-        dots(EYE_CORNERS, 'rgba(255, 40, 40, 0.95)', 2.5);
         if (!pose) return;
         const length = pose.pxPerCm * 5;
         const axis = (dir, colour) => {
@@ -184,8 +181,7 @@ export class DebugView {
             ['Frame width', info.frameWidth ? `${num(info.frameWidth)} px (${num(info.frameWidthMm, 0)} mm)` : '-'],
             ['Fit error', info.pose && typeof info.pose.fitError === 'number' ? `${num(info.pose.fitError)} px` : '-'],
             ['Moved in 1 s, drawn', motion(info.motion && info.motion.drawn)],
-            ['Moved in 1 s, fit', motion(info.motion && info.motion.fit)],
-            ['Moved in 1 s, eye corners (old)', motion(info.motion && info.motion.eyeCorners)]
+            ['Moved in 1 s, fit', motion(info.motion && info.motion.fit)]
         ];
         this.panel.replaceChildren(...rows.map(([name, value]) => {
             const row = document.createElement('div');

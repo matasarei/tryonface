@@ -66,9 +66,8 @@ const face = (index) => {
     return [x, -y, -z];
 };
 
-// The glasses' frame on the canonical face, built the same way as before the
-// rigid fit (x along the outer eye corners, y from forehead to chin), so a
-// neutral face gives exactly the same placement as before.
+// The glasses' frame on the canonical face: x along the outer eye corners,
+// y from forehead to chin, so the frame sits level with the eyes.
 const xAxis = unit(sub(face(263), face(33)));
 const down = sub(face(152), face(10));
 const yAxis = unit(sub(down, scale(xAxis, dot(down, xAxis))));
@@ -79,9 +78,6 @@ const bridge = face(168);
 const eyeMiddle = scale(add(face(33), face(263)), 0.5);
 const toEyes = sub(eyeMiddle, bridge);
 const anchor = add(bridge, add(scale(xAxis, dot(toEyes, xAxis)), scale(yAxis, dot(toEyes, yAxis))));
-
-/** Distance between the outer eye corners of the model (cm). */
-export const MODEL_EYE_SPAN = Math.hypot(...sub(face(263), face(33)));
 
 /**
  * The fitted points in the glasses' frame, origin at the frame centre:

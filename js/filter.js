@@ -11,15 +11,15 @@
 // test/filter.test.mjs), and what is left of random jitter on a still head:
 //   angles     38 / 19 / 9 ms at 15 / 60 / 240 deg/s; 0.5 deg jitter -> 0.24 deg
 //   positions  38 / 21 / 10 ms at 40 / 170 / 670 px/s; 1 px jitter -> 0.46 px
-// The previous settings (angles beta 2, positions beta 0.02, dCutoff 1)
-// trailed by 78 / 49 / 28 ms and 59 / 37 / 21 ms, and left 0.17 deg and
-// 0.40 px. Turn smoothing off in the debug view to compare with no filter.
+// Slower settings (angles beta 2, positions beta 0.02, dCutoff 1) trailed by
+// 78 / 49 / 28 ms and 59 / 37 / 21 ms and left 0.17 deg and 0.40 px. Turn
+// smoothing off in the debug view to compare with no filter.
 export const POSE_SMOOTHING = Object.freeze({
     x: Object.freeze({ minCutoff: 1.5, beta: 0.05, dCutoff: 2 }),
     y: Object.freeze({ minCutoff: 1.5, beta: 0.05, dCutoff: 2 }),
     z: Object.freeze({ minCutoff: 1.5, beta: 0.05, dCutoff: 2 }),
-    // Pixels per cm of the head. Same filter as the earlier eye-span filter
-    // (beta 0.01 per px of eye span), with beta times the 8.89 cm reference eye span.
+    // Pixels per cm of the head (about 10 for a face 60 cm from a 640x480
+    // camera); slow, because a head changes size only when it comes closer.
     pxPerCm: Object.freeze({ minCutoff: 0.5, beta: 0.089, dCutoff: 1 }),
     yaw: Object.freeze({ minCutoff: 1, beta: 10, dCutoff: 2 }),
     pitch: Object.freeze({ minCutoff: 1, beta: 10, dCutoff: 2 }),

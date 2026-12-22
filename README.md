@@ -23,9 +23,14 @@ python3 -m http.server 8000
 and open http://localhost:8000/ (add `?debug=1` to start with the debug view on).
 
 ## Frame size
-The **Frame width** slider sets the total width of the frame in mm (default 136 mm, the top of the
-"L" band of 133-136 mm in the LensCrafters size advisor). It is scaled by the fitted head, taken to be
-of average adult size, so it does not depend on the eye corners; the pictures keep their proportions.
+The **Frame width** slider sets the total width of the frame in mm. It is scaled by the fitted head,
+which is taken to be of average adult size, so it does not depend on the eye corners, and the pictures
+keep their proportions. The default of 150 mm was chosen in a live test against real glasses on a real
+face. Because the head scale assumes an average head, the right value depends on the wearer's head as
+well as on the frame, so it is not simply the width printed in a size guide. As background: size guides
+put adult frames at about 129-140 mm (medium to extra large in the LensCrafters size advisor), and
+136 mm looked too small in that test. The temples and the hidden head shape keep their size in mm when
+the frame gets wider.
 To match real glasses, wear them, set the slider until the virtual frame covers them, and note the
 value. In the debug view a **Height** slider moves the frame down (+) or up (-) the face in mm.
 Both can be set in the address too: `?width=140&height=2`.
@@ -33,11 +38,11 @@ Both can be set in the address too: `?width=140&height=2`.
 ## Debug view
 Tick **Debug** (or open the page with `?debug=1`) to see:
 * frame rate and tracking time per frame (average and maximum over the last second);
-* the face landmarks, the points the pose is fitted to (yellow), the eye corners (red; not used),
-  and the head axes (red: towards the wearer's left, green: up the face, blue: where the face looks);
+* the face landmarks, the points the pose is fitted to (yellow), and the head axes
+  (red: towards the wearer's left, green: up the face, blue: where the face looks);
 * yaw, pitch and roll, the head scale (px per cm), the frame width and the fit error;
 * how far the glasses moved in the last second (centre and width in px, angle in degrees, peak to peak):
-  as drawn, straight from the fit without smoothing, and with the old eye-corner method for comparison.
+  as drawn, and straight from the fit without smoothing.
   Hold the head still and blink, squint, raise the brows or talk to see what that moves;
 * a switch to turn smoothing off (the glasses then follow without filter delay but jitter more),
   and one to show the head shape that hides the far temple.
@@ -59,13 +64,19 @@ Tick **Debug** (or open the page with `?debug=1`) to see:
   The temples end where they bend down behind the ear, and fade out when seen almost edge-on.
 
 ## Tests
-The pose and placement maths have tests with known landmarks (Node 20 or later, no packages needed).
-The test faces are synthetic: MediaPipe's canonical face mesh turned by known angles, with made-up
-blinks, squints, raised brows and an open mouth (`test/pose.test.mjs`):
+Node 20 or later, no packages needed:
 
 ```
 npm test
 ```
+
+* `test/pose.test.mjs`: pose and placement with known landmarks. The test faces are synthetic:
+  MediaPipe's canonical face mesh turned by known angles (looking ahead, turned left and right,
+  tilted, looking up and down, nearer and further), with made-up blinks, squints, raised brows and
+  an open mouth that must not move the glasses.
+* `test/filter.test.mjs`: the smoothing filter, its delay and what it leaves of jitter.
+* `test/camera.test.mjs`: starting and stopping the camera, also in quick succession, with a fake camera.
+* `test/debug.test.mjs`: the movement meter of the debug view.
 
 ## Live examples
 * https://matasarei.github.io/tryonface/

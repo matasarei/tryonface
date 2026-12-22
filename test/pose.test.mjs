@@ -10,12 +10,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    LANDMARKS, MIN_LANDMARK_COUNT, GLASSES_DEFAULTS,
-    estimatePose, estimatePoseFromEyeCorners, fitSimilarity, placeGlasses, transformPoint,
+    MIN_LANDMARK_COUNT, GLASSES_DEFAULTS,
+    estimatePose, fitSimilarity, placeGlasses,
     axesFromAngles, anglesFromAxes, rotate, dot, length, sub, add, scale, cross
 } from '../js/pose.js';
 import { FIT_WEIGHTS } from '../js/face-model.js';
 import { CANONICAL_FACE, GROUPS } from './fixtures/canonical-face.mjs';
+
+const LANDMARKS = { RIGHT_EYE_OUTER: 33, LEFT_EYE_OUTER: 263, NOSE_BRIDGE: 168 };
+
+/** Apply a column-major 4x4 matrix to a point. */
+const transformPoint = (m, p) => [
+    m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12],
+    m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13],
+    m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14]
+];
 
 const WIDTH = 640;
 const HEIGHT = 480;
@@ -127,7 +136,7 @@ test('the fit recovers a known rotation, scale and shift', () => {
     near(dot(cross(fit.columns[0], fit.columns[1]), fit.columns[2]), 1, 1e-9, 'right-handed');
 });
 
-test('looking ahead: same place and size as the eye-corner method on a neutral face', () => {
+test('looking ahead', () => {
     const { landmarks } = makeLandmarks();
     const pose = estimatePose(landmarks, WIDTH, HEIGHT);
     assert.ok(pose);
@@ -140,10 +149,8 @@ test('looking ahead: same place and size as the eye-corner method on a neutral f
 
     const placement = placeGlasses(pose);
     near(placement.width, FRAME_WIDTH_PX, 1e-6, 'frame width');
-    // 136 mm on the live test's face: 134.8 px instead of the 127.7 px that looked too small.
-    near(placement.width, 134.75, 0.01, 'frame width on the live test face');
-    const old = placeGlasses(estimatePoseFromEyeCorners(landmarks, WIDTH, HEIGHT));
-    nearVec(placement.matrix, old.matrix, 1e-6, 'same matrix as the eye-corner method');
+    // 150 mm (chosen in the second live test) on that face: 148.6 px.
+    near(placement.width, 148.62, 0.01, 'frame width on the live test face');
 
     const leftHinge = toImage(transformPoint(placement.matrix, MODEL_LEFT_HINGE));
     const rightHinge = toImage(transformPoint(placement.matrix, MODEL_RIGHT_HINGE));
@@ -242,7 +249,7 @@ test('frame width is in mm of the fitted head and keeps the proportions', () => 
     for (const [yaw, eyeSpanPx] of [[0, EYE_SPAN_PX], [35 * DEG, EYE_SPAN_PX], [0, 60]]) {
         const pose = estimatePose(makeLandmarks({ yaw, eyeSpanPx }).landmarks, WIDTH, HEIGHT);
         const pxPerCm = eyeSpanPx / MESH_EYE_SPAN;
-        for (const mm of [120, 136, 150]) {
+        for (const mm of [120, 135, 150]) {
             const placement = placeGlasses(pose, { frameWidthMm: mm });
             near(placement.width, pxPerCm * mm / 10, 1e-6, `width at ${mm} mm`);
             // Same scale along all three model axes: the pictures are not stretched.
@@ -416,14 +423,10 @@ for (const [name, expression] of Object.entries(EXPRESSIONS)) {
             const shift = (i) => Math.hypot((moved[i].x - neutral[i].x) * WIDTH, (moved[i].y - neutral[i].y) * HEIGHT);
             assert.ok(Math.max(shift(33), shift(263), shift(152), shift(105), shift(334)) > 1, 'the face moves');
 
-            const before = movement(
-                placeGlasses(estimatePoseFromEyeCorners(neutral, WIDTH, HEIGHT)),
-                placeGlasses(estimatePoseFromEyeCorners(moved, WIDTH, HEIGHT)));
             const after = movement(
                 placeGlasses(estimatePose(neutral, WIDTH, HEIGHT)),
                 placeGlasses(estimatePose(moved, WIDTH, HEIGHT)));
-            t.diagnostic(`eye corners and chin (f076587): ${fmt(before)}`);
-            t.diagnostic(`rigid fit: ${fmt(after)}`);
+            t.diagnostic(`glasses moved: ${fmt(after)}`);
 
             const limit = EXPRESSION_LIMITS[name];
             assert.ok(after.centre <= limit.centre, `centre moved ${after.centre} px`);
@@ -439,36 +442,4 @@ test('the fit leaves out the eyes, brows, mouth, jaw and chin', () => {
     for (const index of Object.keys(FIT_WEIGHTS)) {
         assert.ok(!moving.has(Number(index)), `landmark ${index} moves with expressions`);
     }
-});
-
-test('random landmark noise moves the glasses less than with the eye corners', (t) => {
-    // 0.5 px of noise on every landmark coordinate, 300 frames, fixed seed.
-    let seed = 12345;
-    const random = () => {
-        seed = (seed * 1103515245 + 12345) % 2147483648;
-        return seed / 2147483648;
-    };
-    const gauss = () => Math.sqrt(-2 * Math.log(random() + 1e-12)) * Math.cos(2 * Math.PI * random());
-    const keys = ['centre', 'width', 'rotation'];
-    const spread = { old: { centre: [], width: [], rotation: [] }, fit: { centre: [], width: [], rotation: [] } };
-    const neutral = makeLandmarks().landmarks;
-    const refOld = placeGlasses(estimatePoseFromEyeCorners(neutral, WIDTH, HEIGHT));
-    const refFit = placeGlasses(estimatePose(neutral, WIDTH, HEIGHT));
-    for (let frame = 0; frame < 300; frame++) {
-        const noise = () => [gauss() * 0.5, gauss() * 0.5, gauss() * 0.5];
-        const noisy = makeLandmarks({ noise }).landmarks;
-        const mOld = movement(refOld, placeGlasses(estimatePoseFromEyeCorners(noisy, WIDTH, HEIGHT)));
-        const mFit = movement(refFit, placeGlasses(estimatePose(noisy, WIDTH, HEIGHT)));
-        for (const key of keys) {
-            spread.old[key].push(mOld[key]);
-            spread.fit[key].push(mFit[key]);
-        }
-    }
-    const rms = (values) => Math.sqrt(values.reduce((s, v) => s + v * v, 0) / values.length);
-    const summary = (s) => Object.fromEntries(keys.map((key) => [key, rms(s[key])]));
-    const old = summary(spread.old);
-    const fit = summary(spread.fit);
-    t.diagnostic(`eye corners and chin, RMS: ${fmt(old)}`);
-    t.diagnostic(`rigid fit, RMS: ${fmt(fit)}`);
-    for (const key of keys) assert.ok(fit[key] < old[key], key);
 });
