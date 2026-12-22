@@ -106,10 +106,11 @@ export class DebugView {
         const num = (v, d = 1) => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(d) : '-');
         const rows = [
             ['Status', info.status],
-            ['Video', info.videoSize],
-            ['Delegate', info.delegate],
-            ['Frame rate', `${num(info.fps)} fps`],
-            ['Tracking time', `${num(info.trackingMs)} ms (max ${num(info.trackingMsMax)} ms)`],
+            ['Video', info.videoSize || '-'],
+            ['Delegate', info.delegate || '-'],
+            ['Frame rate', typeof info.fps === 'number' ? `${num(info.fps)} fps` : '-'],
+            ['Tracking time', typeof info.trackingMs === 'number'
+                ? `${num(info.trackingMs)} ms (max ${num(info.trackingMsMax)} ms)` : '-'],
             ['Face', info.pose ? 'found' : 'none'],
             ['Yaw / pitch / roll', info.pose ? `${deg(info.pose.yaw)}° / ${deg(info.pose.pitch)}° / ${deg(info.pose.roll)}°` : '-'],
             ['Eye span', info.pose ? `${num(info.pose.eyeSpan)} px` : '-'],

@@ -2,6 +2,28 @@
 // cut-off rises with speed. It removes jitter when the head is still and adds
 // little delay when it moves fast, unlike a fixed moving average.
 
+// Settings for the head pose. minCutoff (Hz) sets how smooth a still head
+// is; beta sets how fast the filter lets go once the head moves; dCutoff (Hz)
+// is how quickly it notices that the head started moving. Positions are in
+// video pixels, angles in radians.
+//
+// Peak delay behind a head that starts turning from rest (30 fps, see
+// test/filter.test.mjs), and what is left of random jitter on a still head:
+//   angles     38 / 19 / 9 ms at 15 / 60 / 240 deg/s; 0.5 deg jitter -> 0.24 deg
+//   positions  38 / 21 / 10 ms at 40 / 170 / 670 px/s; 1 px jitter -> 0.46 px
+// The previous settings (angles beta 2, positions beta 0.02, dCutoff 1)
+// trailed by 78 / 49 / 28 ms and 59 / 37 / 21 ms, and left 0.17 deg and
+// 0.40 px. Turn smoothing off in the debug view to compare with no filter.
+export const POSE_SMOOTHING = Object.freeze({
+    x: Object.freeze({ minCutoff: 1.5, beta: 0.05, dCutoff: 2 }),
+    y: Object.freeze({ minCutoff: 1.5, beta: 0.05, dCutoff: 2 }),
+    z: Object.freeze({ minCutoff: 1.5, beta: 0.05, dCutoff: 2 }),
+    eyeSpan: Object.freeze({ minCutoff: 0.5, beta: 0.01, dCutoff: 1 }),
+    yaw: Object.freeze({ minCutoff: 1, beta: 10, dCutoff: 2 }),
+    pitch: Object.freeze({ minCutoff: 1, beta: 10, dCutoff: 2 }),
+    roll: Object.freeze({ minCutoff: 1, beta: 10, dCutoff: 2 })
+});
+
 function smoothingFactor(cutoffHz, dtSeconds) {
     const tau = 1 / (2 * Math.PI * cutoffHz);
     return 1 / (1 + tau / dtSeconds);

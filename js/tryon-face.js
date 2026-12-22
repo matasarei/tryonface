@@ -4,24 +4,12 @@
 // browser has it) and the glasses are drawn from that frame's landmarks, so
 // the glasses never wait for a frame that is already shown.
 
-import { openCamera, closeCamera, cameraErrorStatus } from './camera.js';
+import { CameraSession, cameraErrorStatus } from './camera.js';
 import { FaceTracker } from './tracker.js';
 import { GlassesRenderer } from './renderer.js';
 import { DebugView, FrameStats } from './debug.js';
-import { FilterBank } from './filter.js';
+import { FilterBank, POSE_SMOOTHING } from './filter.js';
 import { estimatePose, placeGlasses, poseFromAngles, GLASSES_DEFAULTS } from './pose.js';
-
-// One Euro settings: minCutoff in Hz (smoothness when still), beta (how fast
-// it lets go when moving). Positions are in pixels, angles in radians.
-const SMOOTHING = {
-    x: { minCutoff: 1.5, beta: 0.02 },
-    y: { minCutoff: 1.5, beta: 0.02 },
-    z: { minCutoff: 1.5, beta: 0.02 },
-    eyeSpan: { minCutoff: 0.5, beta: 0.01 },
-    yaw: { minCutoff: 1, beta: 2 },
-    pitch: { minCutoff: 1, beta: 2 },
-    roll: { minCutoff: 1, beta: 2 }
-};
 
 export const STATUS = Object.freeze({
     LOADING: 'loading',
@@ -54,25 +42,31 @@ export class TryOnFace {
         this.container = options.container;
         this.onStatus = options.onStatus || (() => {});
         this.status = null;
-        this.stream = null;
+        this.camera = new CameraSession(options.video);
         this.running = false;
         this.frameRequest = null;
         this.smoothing = true;
         this.glassesOptions = { ...GLASSES_DEFAULTS };
-        this.filters = new FilterBank(SMOOTHING);
+        this.filters = new FilterBank(POSE_SMOOTHING);
         this.stats = new FrameStats();
         this.debug = new DebugView(options.debugCanvas, options.debugPanel);
         this.renderer = null;
         this.tracker = null;
         this.showOccluder = false;
-        this.startId = 0;
         this.lastVideoTime = -1;
     }
 
     setStatus(status, error) {
         if (status === this.status) return;
         this.status = status;
+        if (!this.running) this.showIdleDebug();
         this.onStatus(status, error);
+    }
+
+    /** Debug panel while nothing is tracked: the status, no stale numbers. */
+    showIdleDebug() {
+        this.debug.clear();
+        this.debug.showStats({ status: this.status, delegate: this.tracker && this.tracker.delegate });
     }
 
     /** Load the model and the glasses images. Call once. */
@@ -99,26 +93,19 @@ export class TryOnFace {
     async start() {
         if (!this.ready || this.running || this.status === STATUS.STARTING) return;
         this.setStatus(STATUS.STARTING);
-        const startId = ++this.startId;
         let stream;
         try {
-            stream = await openCamera(this.video);
+            stream = await this.camera.open();
         } catch (error) {
-            if (startId !== this.startId) return; // stopped while asking
             console.warn('Camera not started:', error.name, error.message);
             this.setStatus(cameraErrorStatus(error), error);
             return;
         }
-        if (startId !== this.startId) {
-            // Stop was pressed while the browser was asking for the camera.
-            closeCamera(stream, this.video);
-            return;
-        }
-        this.stream = stream;
+        if (!stream) return; // Stop (or Stop and Start) was pressed meanwhile
         const [track] = stream.getVideoTracks();
         if (track) {
             track.addEventListener('ended', () => {
-                if (this.running) {
+                if (this.running && this.camera.stream === stream) {
                     this.stop();
                     this.setStatus(STATUS.CAMERA_ERROR, new Error('The camera stopped.'));
                 }
@@ -133,18 +120,19 @@ export class TryOnFace {
     }
 
     stop() {
-        this.startId++;
         this.running = false;
         this.cancelFrame();
-        closeCamera(this.stream, this.video);
-        this.stream = null;
+        this.camera.close();
+        this.filters.reset();
+        this.stats.reset();
         if (this.renderer) this.renderer.render(null);
-        this.debug.clear();
         if (this.ready) this.setStatus(STATUS.READY);
+        this.showIdleDebug();
     }
 
     setDebug(enabled) {
         this.debug.setEnabled(enabled);
+        if (!this.running) this.showIdleDebug();
         if (this.renderer) this.renderer.setOccluderVisible(enabled && this.showOccluder);
     }
 

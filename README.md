@@ -28,14 +28,18 @@ Tick **Debug** (or open the page with `?debug=1`) to see:
 * the face landmarks, the key points used for the pose, and the head axes
   (red: towards the wearer's left, green: up the face, blue: where the face looks);
 * yaw, pitch and roll, eye span and frame width;
-* a switch to turn smoothing off, and one to show the head shape that hides the far temple.
+* a switch to turn smoothing off (the glasses then follow without filter delay but jitter more),
+  and one to show the head shape that hides the far temple.
 
 ## How it works
 * `js/tracker.js` runs the face landmarker on each new camera frame.
 * `js/pose.js` turns the 3D landmarks into a head pose (eye corners, nose bridge, forehead and chin)
   and places the glasses; the size comes from the 3D distance between the outer eye corners,
   so it does not shrink when the head turns.
-* `js/filter.js` smooths the pose with a One Euro filter (little delay when moving fast).
+* `js/filter.js` smooths the pose with a One Euro filter. Smoothing is not free: at 30 fps, when the head
+  starts turning the glasses trail by up to about 38 / 19 / 9 ms at 15 / 60 / 240 degrees per second
+  (sideways movement: 38 / 21 / 10 ms at 40 / 170 / 670 px/s). The settings and these numbers are in
+  `POSE_SMOOTHING` and `test/filter.test.mjs`.
 * `js/renderer.js` draws the glasses with three.js in an orthographic camera that matches the video pixels.
 
 ## Tests
