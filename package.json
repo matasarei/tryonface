@@ -1,0 +1,11 @@
+{
+  "name": "tryonface",
+  "private": true,
+  "description": "Video-based eyewear virtual try-on (static HTML5 demo)",
+  "license": "GPL-3.0",
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/",
+    "serve": "python3 -m http.server 8000"
+  }
+}

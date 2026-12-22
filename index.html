@@ -1,135 +1,188 @@
 <!doctype html>
 <html lang="en">
 <head>
-    <title>Camera Project</title>
     <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Eyewear virtual try-on</title>
+    <link rel="icon" href="data:,">
+    <!-- Pinned versions. Keep @mediapipe/tasks-vision in step with js/tracker.js. -->
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+            "@mediapipe/tasks-vision": "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.mjs"
+        }
+    }
+    </script>
     <style>
         body {
-            font-family: monospace;
-            font-size: 11px;
+            font-family: system-ui, sans-serif;
+            font-size: 14px;
+            margin: 16px;
+            color: #222;
         }
 
-        #overlay {
-            position: absolute;
-            top: 0;
-            left: 0;
-            /* Mirror horizontally for a natural camera preview */
-            transform: scaleX(-1);
-        }
-
-        #camera {
-            /* Mirror horizontally for a natural camera preview */
-            transform: scaleX(-1);
-            border: 1px black dotted;
+        main {
+            max-width: 640px;
+            margin: 0 auto;
         }
 
         #tryon {
             position: relative;
-            margin: 0 auto;
+            width: 100%;
+            aspect-ratio: 4 / 3;
+            background: #eee;
+            overflow: hidden;
+        }
+
+        /* Video and both canvases are mirrored together, like a mirror. */
+        #tryon video,
+        #tryon canvas {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            transform: scaleX(-1);
+        }
+
+        #tryon canvas {
+            pointer-events: none;
+        }
+
+        .controls {
+            display: flex;
+            gap: 12px;
+            align-items: center;
+            flex-wrap: wrap;
+            margin: 12px 0;
         }
 
         #start {
-            margin:0 auto;
-            width:100px;
-            display: block;
+            min-width: 90px;
+            padding: 6px 12px;
         }
 
-        #debug {
-            width: 640px;
-            margin: 0 auto;
-            line-height: 12px;
+        #status {
+            margin: 8px 0;
+            min-height: 1.4em;
         }
 
-        #hint {
-            color: #0044aa;
-            margin-top: 10px;
-            text-align: center;
+        #status.error {
+            color: #b00020;
+        }
+
+        #debugPanel {
+            font-family: ui-monospace, monospace;
+            font-size: 12px;
+            line-height: 1.5;
+            background: #f4f4f4;
+            padding: 8px;
+        }
+
+        #debugPanel span {
+            color: #555;
+        }
+
+        .note {
+            color: #555;
         }
     </style>
 </head>
 <body>
-<!-- clmtrack -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/clmtrackr/1.1.2/clmtrackr.min.js"></script>
-<div id="tryon">
-    <video id="camera" loop></video>
-    <canvas id="overlay"></canvas>
-</div>
-<button id="start">Start</button>
-<div id="debug"></div>
-<div id="hint">Turn your face towards the camera and move your head to adjust the glasses position.</div>
+<main>
+    <div id="tryon">
+        <video id="camera" playsinline muted></video>
+        <canvas id="overlay"></canvas>
+        <canvas id="debugCanvas" hidden></canvas>
+    </div>
+
+    <div class="controls">
+        <button id="start" type="button" disabled>Start</button>
+        <label><input id="debugToggle" type="checkbox"> Debug</label>
+        <label id="smoothingLabel" hidden><input id="smoothingToggle" type="checkbox" checked> Smoothing</label>
+        <label id="occluderLabel" hidden><input id="occluderToggle" type="checkbox"> Show head shape</label>
+    </div>
+    <div id="status" role="status" aria-live="polite"></div>
+    <div id="debugPanel" hidden></div>
+    <p class="note">The camera picture is processed in this browser only. It is never uploaded or stored.</p>
+</main>
 
 <script type="module">
-    import { TryOnFace } from './js/tryon-face.js';
+    import { TryOnFace, STATUS } from './js/tryon-face.js';
 
     const startButton = document.getElementById('start');
-    startButton.style.display = 'none';
-    const debugDiv = document.getElementById('debug');
+    const statusLine = document.getElementById('status');
+    const debugToggle = document.getElementById('debugToggle');
+    const smoothingToggle = document.getElementById('smoothingToggle');
+    const occluderToggle = document.getElementById('occluderToggle');
 
-    const object = {
-        outside: {
-            left: './glasses/left.png',
-            right: './glasses/right.png',
-            front: './glasses/front.png'
-        }
+    const MESSAGES = {
+        [STATUS.LOADING]: 'Loading the face tracker…',
+        [STATUS.LOAD_ERROR]: 'The face tracker could not be loaded. Check the network connection and reload the page.',
+        [STATUS.READY]: 'Press Start and allow the camera.',
+        [STATUS.STARTING]: 'Waiting for the camera…',
+        [STATUS.SEARCHING]: 'Looking for a face. Face the camera.',
+        [STATUS.TRACKING]: 'Turn and tilt your head to see the glasses from the side.',
+        [STATUS.CAMERA_DENIED]: 'Camera access was refused. Allow the camera for this site in the browser settings, then press Start again.',
+        [STATUS.CAMERA_MISSING]: 'No camera was found.',
+        [STATUS.CAMERA_BUSY]: 'The camera is in use by another program, or could not be started.',
+        [STATUS.CAMERA_ERROR]: 'The camera could not be used.',
+        [STATUS.TRACKING_ERROR]: 'Face tracking stopped with an error. Press Start to try again.'
     };
+    const ERRORS = new Set([STATUS.LOAD_ERROR, STATUS.CAMERA_DENIED, STATUS.CAMERA_MISSING,
+        STATUS.CAMERA_BUSY, STATUS.CAMERA_ERROR, STATUS.TRACKING_ERROR]);
+    const RUNNING = new Set([STATUS.STARTING, STATUS.SEARCHING, STATUS.TRACKING]);
 
-    let tryOn = null;
-    let debugInterval = null;
-
-    function safeFixed(val, digits = 1) {
-        return (typeof val === 'number' && isFinite(val)) ? val.toFixed(digits) : 'N/A';
-    }
-
-    function updateDebug() {
-        if (!tryOn) return;
-        const status = tryOn.getStatus();
-        const params = tryOn.getParameters();
-        debugDiv.innerHTML = `<strong>Status:</strong> ${status}<br>`
-            + `<strong>Position:</strong> x=${safeFixed(params.position.x)}, y=${safeFixed(params.position.y)}, z=${safeFixed(params.position.z)}<br>`
-            + `<strong>Rotation:</strong> y=${safeFixed(params.rotation.y, 3)}, z=${safeFixed(params.rotation.z, 3)}<br>`
-            + `<strong>Size:</strong> x=${safeFixed(params.size.x)}, y=${safeFixed(params.size.y)}, z=${safeFixed(params.size.z)}`;
-    }
-
-    window.addEventListener('load', function() {
-        tryOn = new TryOnFace({
-            width: 640,
-            height: 480,
-            object: object,
-            statusHandler: function(status) {
-                switch(status) {
-                    case "STATUS_READY": {
-                        startButton.style.display = 'block';
-                        startButton.textContent = 'Start';
-                    } break;
-                    case "STATUS_CAMERA_ERROR": {
-                        alert('Camera error. Please allow camera access.');
-                    } break;
-                    case "STATUS_SEARCH": {
-                        /* Searching for face */
-                    } break;
-                    case "STATUS_FOUND": {
-                        /* Face found and tracking */
-                    }
-                }
+    const tryOn = new TryOnFace({
+        container: document.getElementById('tryon'),
+        video: document.getElementById('camera'),
+        overlay: document.getElementById('overlay'),
+        debugCanvas: document.getElementById('debugCanvas'),
+        debugPanel: document.getElementById('debugPanel'),
+        glasses: {
+            front: './glasses/front.png',
+            left: './glasses/left.png',
+            right: './glasses/right.png'
+        },
+        onStatus(status, error) {
+            document.body.dataset.status = status;
+            statusLine.textContent = MESSAGES[status] || status;
+            if (error && error.message && status === STATUS.CAMERA_ERROR) {
+                statusLine.textContent += ` (${error.message})`;
             }
-        });
-
-        startButton.addEventListener('click', function() {
-            if (!tryOn) return;
-            if (tryOn.stream) {
-                tryOn.stop();
-                clearInterval(debugInterval);
-                updateDebug();
-                startButton.textContent = 'Start';
-            } else {
-                tryOn.start();
-                debugInterval = setInterval(updateDebug, 250);
-                startButton.textContent = 'Stop';
-            }
-        });
-
-        updateDebug();
+            statusLine.classList.toggle('error', ERRORS.has(status));
+            startButton.disabled = status === STATUS.LOADING || status === STATUS.LOAD_ERROR;
+            startButton.textContent = RUNNING.has(status) ? 'Stop' : 'Start';
+        }
     });
+
+    startButton.addEventListener('click', () => {
+        if (RUNNING.has(tryOn.status)) {
+            tryOn.stop();
+        } else {
+            tryOn.start();
+        }
+    });
+
+    function applyDebug() {
+        const on = debugToggle.checked;
+        document.getElementById('smoothingLabel').hidden = !on;
+        document.getElementById('occluderLabel').hidden = !on;
+        tryOn.setDebug(on);
+    }
+    debugToggle.addEventListener('change', applyDebug);
+    smoothingToggle.addEventListener('change', () => tryOn.setSmoothing(smoothingToggle.checked));
+    occluderToggle.addEventListener('change', () => tryOn.setOccluderVisible(occluderToggle.checked));
+
+    // ?debug=1 turns the debug view on from the start.
+    debugToggle.checked = new URLSearchParams(location.search).get('debug') === '1';
+    applyDebug();
+
+    // Stop the camera when the page goes away.
+    window.addEventListener('pagehide', () => tryOn.stop());
+
+    tryOn.init();
+    window.tryOn = tryOn; // for the console during the live test
 </script>
 </body>
 </html>
