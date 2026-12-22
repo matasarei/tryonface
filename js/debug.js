@@ -150,7 +150,7 @@ export class DebugView {
         dots(FIT_INDICES, 'rgba(255, 220, 0, 0.95)', 3.5);
         dots(EYE_CORNERS, 'rgba(255, 40, 40, 0.95)', 2.5);
         if (!pose) return;
-        const length = pose.eyeSpan * 0.6;
+        const length = pose.pxPerCm * 5;
         const axis = (dir, colour) => {
             const end = add(pose.anchor, scale(dir, length));
             ctx.strokeStyle = colour;
@@ -180,8 +180,8 @@ export class DebugView {
                 ? `${num(info.trackingMs)} ms (max ${num(info.trackingMsMax)} ms)` : '-'],
             ['Face', info.pose ? 'found' : 'none'],
             ['Yaw / pitch / roll', info.pose ? `${deg(info.pose.yaw)}° / ${deg(info.pose.pitch)}° / ${deg(info.pose.roll)}°` : '-'],
-            ['Eye span (fitted)', info.pose ? `${num(info.pose.eyeSpan)} px` : '-'],
-            ['Frame width', info.frameWidth ? `${num(info.frameWidth)} px` : '-'],
+            ['Head scale', info.pose ? `${num(info.pose.pxPerCm, 2)} px per cm` : '-'],
+            ['Frame width', info.frameWidth ? `${num(info.frameWidth)} px (${num(info.frameWidthMm, 0)} mm)` : '-'],
             ['Fit error', info.pose && typeof info.pose.fitError === 'number' ? `${num(info.pose.fitError)} px` : '-'],
             ['Moved in 1 s, drawn', motion(info.motion && info.motion.drawn)],
             ['Moved in 1 s, fit', motion(info.motion && info.motion.fit)],

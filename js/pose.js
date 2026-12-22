@@ -41,11 +41,15 @@ export const LANDMARKS = Object.freeze({
 export const MIN_LANDMARK_COUNT = 468;
 
 export const GLASSES_DEFAULTS = Object.freeze({
-    // Frame width as a multiple of the eye span (about 90 mm for an adult; a
-    // frame is about 130-140 mm wide). The eye span is that of the fitted
-    // reference face, so blinking does not change it.
-    widthToEyeSpan: 1.45,
-    // Extra offset of the frame centre in the face frame, in frame widths:
+    // Total frame width in mm, the widest point of the front, which is the
+    // full width of glasses/front.png. It is scaled by the fitted head (pixels
+    // per cm of the reference face, a head of average adult size), not by the
+    // eye corners. 136 mm is the top of the "L" band (133-136 mm) of the
+    // LensCrafters size advisor (S 125-128, M 129-132, XL 137-140 mm). The
+    // previous 1.45 x eye span came to 129 mm on the reference face, an "M",
+    // and looked smaller than the user's own glasses in the live test.
+    frameWidthMm: 136,
+    // Extra offset of the frame centre in the face frame, in mm:
     // x towards the subject's left, y down, z into the head.
     offset: Object.freeze({ x: 0, y: 0, z: 0 })
 });
@@ -121,9 +125,9 @@ export function anglesFromAxes(axes) {
  *
  * Returns null when the landmarks cannot give a pose.
  *   anchor   image-space point where the centre of the frame goes
- *   eyeSpan  distance between the outer eye corners of the fitted model, in
- *            pixels; it follows the size of the head, not the eyes, and does
- *            not shrink when the head turns
+ *   pxPerCm  pixels per centimetre of the fitted reference face: the size
+ *            of the head, not of the eyes; it does not shrink when the head
+ *            turns
  *   xAxis, yAxis, zAxis  the face frame in image space (orthonormal)
  *   yaw, pitch, roll     see the top of this file
  *   fitError root mean square distance of the fitted points from the
@@ -146,12 +150,12 @@ export function estimatePose(landmarks, width, height) {
         return null;
     }
     const axes = { xAxis: fit.columns[0], yAxis: fit.columns[1], zAxis: fit.columns[2] };
-    const eyeSpan = fit.scale * MODEL_EYE_SPAN;
-    const values = [...fit.translation, ...axes.xAxis, ...axes.yAxis, ...axes.zAxis, eyeSpan];
-    if (!values.every(Number.isFinite) || !(eyeSpan > EPSILON)) {
+    const pxPerCm = fit.scale;
+    const values = [...fit.translation, ...axes.xAxis, ...axes.yAxis, ...axes.zAxis, pxPerCm];
+    if (!values.every(Number.isFinite) || !(pxPerCm > EPSILON)) {
         return null;
     }
-    return { anchor: fit.translation, eyeSpan, ...axes, ...anglesFromAxes(axes), fitError: fit.error };
+    return { anchor: fit.translation, pxPerCm, ...axes, ...anglesFromAxes(axes), fitError: fit.error };
 }
 
 /**
@@ -195,7 +199,8 @@ export function estimatePoseFromEyeCorners(landmarks, width, height) {
     if (!values.every(Number.isFinite)) {
         return null;
     }
-    return { anchor, eyeSpan, ...axes, ...anglesFromAxes(axes) };
+    // Scale as if the eye corners were those of the reference face.
+    return { anchor, pxPerCm: eyeSpan / MODEL_EYE_SPAN, ...axes, ...anglesFromAxes(axes) };
 }
 
 function validInput(landmarks, width, height) {
@@ -326,22 +331,26 @@ function largestEigenvector(matrix) {
     return q.map((value) => value / n);
 }
 
-/** A pose rebuilt from (smoothed) anchor, eye span and angles. */
-export function poseFromAngles({ anchor, eyeSpan, yaw, pitch, roll }) {
-    return { anchor, eyeSpan, ...axesFromAngles(yaw, pitch, roll), yaw, pitch, roll };
+/** A pose rebuilt from (smoothed) anchor, scale and angles. */
+export function poseFromAngles({ anchor, pxPerCm, yaw, pitch, roll }) {
+    return { anchor, pxPerCm, ...axesFromAngles(yaw, pitch, roll), yaw, pitch, roll };
 }
 
 /**
  * Where the glasses go: a column-major 4x4 matrix for three.js (x right,
  * y up, z towards the viewer, one unit per pixel) that maps the glasses
  * model, built one unit wide with the frame centre at the origin, onto the
- * face. Also returns the frame width in pixels.
+ * face. The model is scaled the same way in all directions, so the glasses
+ * pictures keep their proportions. Also returns the frame width in pixels.
+ *   options.frameWidthMm  total frame width in mm
+ *   options.offset        {x, y, z} shift of the frame centre in mm (y: down)
  */
 export function placeGlasses(pose, options = {}) {
-    const widthToEyeSpan = options.widthToEyeSpan ?? GLASSES_DEFAULTS.widthToEyeSpan;
+    const frameWidthMm = options.frameWidthMm ?? GLASSES_DEFAULTS.frameWidthMm;
     const offset = { ...GLASSES_DEFAULTS.offset, ...(options.offset || {}) };
-    const width = pose.eyeSpan * widthToEyeSpan;
-    const centre = add(pose.anchor, scale(rotate(pose, [offset.x, offset.y, offset.z]), width));
+    const pxPerMm = pose.pxPerCm / 10;
+    const width = frameWidthMm * pxPerMm;
+    const centre = add(pose.anchor, scale(rotate(pose, [offset.x, offset.y, offset.z]), pxPerMm));
 
     // three.js space is image space with y and z flipped: S = diag(1, -1, -1).
     // The model's own frame is the face frame flipped the same way, so the

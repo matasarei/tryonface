@@ -21,9 +21,8 @@ const WIDTH = 640;
 const HEIGHT = 480;
 const DEG = Math.PI / 180;
 
-// Live test at f076587: eye span 88.1 px gave a frame 127.7 px wide, looking ahead.
+// Live test at f076587: eye span 88.1 px, looking ahead (frame then 127.7 px wide).
 const EYE_SPAN_PX = 88.1;
-const FRAME_WIDTH_PX = EYE_SPAN_PX * GLASSES_DEFAULTS.widthToEyeSpan;
 const CENTRE = [320, 230, 0];    // where the frame centre is in the image
 
 // Canonical mesh (cm, y up, z out) in the face frame of pose.js (y down, z in).
@@ -34,6 +33,8 @@ const toFace = ([x, y, z]) => [x, -y, -z];
 // origin at the bridge depth, level with the middle of the eye corners.
 const NEUTRAL = CANONICAL_FACE.map(toFace);
 const MESH_EYE_SPAN = length(sub(NEUTRAL[263], NEUTRAL[33]));
+const PX_PER_CM = EYE_SPAN_PX / MESH_EYE_SPAN;
+const FRAME_WIDTH_PX = PX_PER_CM * GLASSES_DEFAULTS.frameWidthMm / 10;
 const FRAME = (() => {
     const x = scale(sub(NEUTRAL[263], NEUTRAL[33]), 1 / MESH_EYE_SPAN);
     const down = sub(NEUTRAL[152], NEUTRAL[10]);
@@ -133,13 +134,14 @@ test('looking ahead: same place and size as the eye-corner method on a neutral f
     near(pose.yaw / DEG, 0, 1e-6, 'yaw');
     near(pose.pitch / DEG, 0, 1e-6, 'pitch');
     near(pose.roll / DEG, 0, 1e-6, 'roll');
-    near(pose.eyeSpan, EYE_SPAN_PX, 1e-6, 'eye span');
+    near(pose.pxPerCm, PX_PER_CM, 1e-6, 'head scale');
     near(pose.fitError, 0, 1e-6, 'fit error');
     nearVec(pose.anchor, CENTRE, 1e-6, 'anchor');
 
     const placement = placeGlasses(pose);
     near(placement.width, FRAME_WIDTH_PX, 1e-6, 'frame width');
-    near(placement.width, 127.7, 0.05, 'frame width as in the live test');
+    // 136 mm on the live test's face: 134.8 px instead of the 127.7 px that looked too small.
+    near(placement.width, 134.75, 0.01, 'frame width on the live test face');
     const old = placeGlasses(estimatePoseFromEyeCorners(landmarks, WIDTH, HEIGHT));
     nearVec(placement.matrix, old.matrix, 1e-6, 'same matrix as the eye-corner method');
 
@@ -162,7 +164,7 @@ for (const [name, yawDeg] of [['turned left', 35], ['turned right', -35], ['turn
         near(pose.pitch / DEG, 0, 1e-6, 'pitch');
         near(pose.roll / DEG, 0, 1e-6, 'roll');
         // Size does not shrink when the head turns.
-        near(pose.eyeSpan, EYE_SPAN_PX, 1e-6, 'eye span');
+        near(pose.pxPerCm, PX_PER_CM, 1e-6, 'head scale');
 
         const placement = placeGlasses(pose);
         near(placement.width, FRAME_WIDTH_PX, 1e-6, 'frame width');
@@ -217,7 +219,7 @@ test('turned, tilted and looking up at once', () => {
     near(pose.yaw / DEG, 25, 1e-6, 'yaw');
     near(pose.pitch / DEG, 10, 1e-6, 'pitch');
     near(pose.roll / DEG, -15, 1e-6, 'roll');
-    near(pose.eyeSpan, EYE_SPAN_PX, 1e-6, 'eye span');
+    near(pose.pxPerCm, PX_PER_CM, 1e-6, 'head scale');
 });
 
 test('size follows the distance to the camera', () => {
@@ -226,13 +228,42 @@ test('size follows the distance to the camera', () => {
     near(placeGlasses(nearFace).width / placeGlasses(far).width, 3, 1e-9, 'width ratio');
 });
 
-test('offset moves the frame in the face frame', () => {
+test('offset moves the frame in the face frame, in mm', () => {
     const pose = estimatePose(makeLandmarks({ roll: 90 * DEG }).landmarks, WIDTH, HEIGHT);
     const plain = placeGlasses(pose);
-    const lowered = placeGlasses(pose, { offset: { y: 0.1 } });
+    const lowered = placeGlasses(pose, { offset: { y: 4 } });
     // With the head tilted 90 degrees clockwise, "down the face" is image left.
     const delta = sub(lowered.centre, plain.centre);
-    nearVec(delta, [-0.1 * plain.width, 0, 0], 1e-6, 'offset direction');
+    nearVec(delta, [-0.4 * PX_PER_CM, 0, 0], 1e-6, 'offset direction');
+    near(lowered.width, plain.width, 1e-9, 'same size');
+});
+
+test('frame width is in mm of the fitted head and keeps the proportions', () => {
+    for (const [yaw, eyeSpanPx] of [[0, EYE_SPAN_PX], [35 * DEG, EYE_SPAN_PX], [0, 60]]) {
+        const pose = estimatePose(makeLandmarks({ yaw, eyeSpanPx }).landmarks, WIDTH, HEIGHT);
+        const pxPerCm = eyeSpanPx / MESH_EYE_SPAN;
+        for (const mm of [120, 136, 150]) {
+            const placement = placeGlasses(pose, { frameWidthMm: mm });
+            near(placement.width, pxPerCm * mm / 10, 1e-6, `width at ${mm} mm`);
+            // Same scale along all three model axes: the pictures are not stretched.
+            const m = placement.matrix;
+            const lengths = [[m[0], m[1], m[2]], [m[4], m[5], m[6]], [m[8], m[9], m[10]]].map(length);
+            lengths.forEach((l) => near(l, placement.width, 1e-6, 'axis scale'));
+        }
+    }
+});
+
+test('frame width follows the head, not the eye corners', () => {
+    // Eye corners 5 mm further apart on each side (a different face, or a
+    // tracker that places them differently): the frame keeps its size.
+    const widerEyes = (mesh) => {
+        mesh[33][0] -= 0.5;
+        mesh[263][0] += 0.5;
+        return mesh;
+    };
+    const plain = placeGlasses(estimatePose(makeLandmarks().landmarks, WIDTH, HEIGHT));
+    const wide = placeGlasses(estimatePose(makeLandmarks({ expression: widerEyes }).landmarks, WIDTH, HEIGHT));
+    near(wide.width, plain.width, 1e-9, 'width');
 });
 
 test('bad input gives no pose', () => {

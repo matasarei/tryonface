@@ -57,6 +57,16 @@
             margin: 12px 0;
         }
 
+        .controls output {
+            display: inline-block;
+            min-width: 4.5em;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .controls input[type="range"] {
+            vertical-align: middle;
+        }
+
         #start {
             min-width: 90px;
             padding: 6px 12px;
@@ -102,6 +112,14 @@
         <label id="smoothingLabel" hidden><input id="smoothingToggle" type="checkbox" checked> Smoothing</label>
         <label id="occluderLabel" hidden><input id="occluderToggle" type="checkbox"> Show head shape</label>
     </div>
+    <div class="controls">
+        <label>Frame width
+            <input id="widthSlider" type="range" min="110" max="165" step="1" value="136">
+            <output id="widthValue" for="widthSlider">136 mm</output></label>
+        <label id="dropLabel" hidden>Height, + moves down
+            <input id="dropSlider" type="range" min="-10" max="10" step="0.5" value="0">
+            <output id="dropValue" for="dropSlider">0 mm</output></label>
+    </div>
     <div id="status" role="status" aria-live="polite"></div>
     <div id="debugPanel" hidden></div>
     <p class="note">The camera picture is processed in this browser only. It is never uploaded or stored.</p>
@@ -109,6 +127,7 @@
 
 <script type="module">
     import { TryOnFace, STATUS } from './js/tryon-face.js';
+    import { GLASSES_DEFAULTS } from './js/pose.js';
 
     const startButton = document.getElementById('start');
     const statusLine = document.getElementById('status');
@@ -164,10 +183,36 @@
         }
     });
 
+    // Size: total frame width in mm, to match against real glasses (the
+    // middle number printed on many temples is the bridge, not this width).
+    // Height (debug view): move the frame down (+) or up (-) the face, in mm.
+    // Both can also be set in the address: ?width=140&height=2
+    const params = new URLSearchParams(location.search);
+    const widthSlider = document.getElementById('widthSlider');
+    const dropSlider = document.getElementById('dropSlider');
+    const sliderValue = (param, slider, fallback) => {
+        const value = Number(params.get(param));
+        return params.has(param) && Number.isFinite(value) ? value : fallback;
+    };
+    widthSlider.value = String(sliderValue('width', widthSlider, GLASSES_DEFAULTS.frameWidthMm));
+    dropSlider.value = String(sliderValue('height', dropSlider, 0));
+    function applySize() {
+        const width = Number(widthSlider.value);
+        const drop = Number(dropSlider.value);
+        document.getElementById('widthValue').textContent = `${width} mm`;
+        document.getElementById('dropValue').textContent = `${drop > 0 ? '+' : ''}${drop} mm`;
+        tryOn.setFrameWidth(width);
+        tryOn.setFrameDrop(drop);
+    }
+    widthSlider.addEventListener('input', applySize);
+    dropSlider.addEventListener('input', applySize);
+    applySize();
+
     function applyDebug() {
         const on = debugToggle.checked;
         document.getElementById('smoothingLabel').hidden = !on;
         document.getElementById('occluderLabel').hidden = !on;
+        document.getElementById('dropLabel').hidden = !on;
         tryOn.setDebug(on);
     }
     debugToggle.addEventListener('change', applyDebug);
@@ -175,7 +220,7 @@
     occluderToggle.addEventListener('change', () => tryOn.setOccluderVisible(occluderToggle.checked));
 
     // ?debug=1 turns the debug view on from the start.
-    debugToggle.checked = new URLSearchParams(location.search).get('debug') === '1';
+    debugToggle.checked = params.get('debug') === '1';
     applyDebug();
 
     // Stop the camera when the page goes away.

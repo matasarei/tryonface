@@ -22,12 +22,20 @@ python3 -m http.server 8000
 
 and open http://localhost:8000/ (add `?debug=1` to start with the debug view on).
 
+## Frame size
+The **Frame width** slider sets the total width of the frame in mm (default 136 mm, the top of the
+"L" band of 133-136 mm in the LensCrafters size advisor). It is scaled by the fitted head, taken to be
+of average adult size, so it does not depend on the eye corners; the pictures keep their proportions.
+To match real glasses, wear them, set the slider until the virtual frame covers them, and note the
+value. In the debug view a **Height** slider moves the frame down (+) or up (-) the face in mm.
+Both can be set in the address too: `?width=140&height=2`.
+
 ## Debug view
 Tick **Debug** (or open the page with `?debug=1`) to see:
 * frame rate and tracking time per frame (average and maximum over the last second);
 * the face landmarks, the points the pose is fitted to (yellow), the eye corners (red; not used),
   and the head axes (red: towards the wearer's left, green: up the face, blue: where the face looks);
-* yaw, pitch and roll, the fitted eye span, the frame width and the fit error;
+* yaw, pitch and roll, the head scale (px per cm), the frame width and the fit error;
 * how far the glasses moved in the last second (centre and width in px, angle in degrees, peak to peak):
   as drawn, straight from the fit without smoothing, and with the old eye-corner method for comparison.
   Hold the head still and blink, squint, raise the brows or talk to see what that moves;
@@ -42,7 +50,7 @@ Tick **Debug** (or open the page with `?debug=1`) to see:
   the head next to the ears (`js/face-model.js`, points from MediaPipe's canonical face model).
   Eyes, brows, forehead, cheeks, mouth, jaw and chin are left out, so blinking, squinting, raising
   the brows, talking or opening the mouth do not move, resize or turn the glasses. The size follows
-  the fitted head, so it does not shrink when the head turns.
+  the fitted head (frame width in mm times its scale), so it does not shrink when the head turns.
 * `js/filter.js` smooths the pose with a One Euro filter. Smoothing is not free: at 30 fps, when the head
   starts turning the glasses trail by up to about 38 / 19 / 9 ms at 15 / 60 / 240 degrees per second
   (sideways movement: 38 / 21 / 10 ms at 40 / 170 / 670 px/s). The settings and these numbers are in

@@ -46,7 +46,7 @@ export class TryOnFace {
         this.running = false;
         this.frameRequest = null;
         this.smoothing = true;
-        this.glassesOptions = { ...GLASSES_DEFAULTS };
+        this.glassesOptions = { frameWidthMm: GLASSES_DEFAULTS.frameWidthMm, offset: { ...GLASSES_DEFAULTS.offset } };
         this.filters = new FilterBank(POSE_SMOOTHING);
         this.stats = new FrameStats();
         // Debug: how far the glasses moved in the last second, as drawn
@@ -145,6 +145,16 @@ export class TryOnFace {
         if (this.renderer) this.renderer.setOccluderVisible(enabled && this.showOccluder);
     }
 
+    /** Total frame width in mm (size control). */
+    setFrameWidth(mm) {
+        this.glassesOptions.frameWidthMm = mm;
+    }
+
+    /** Move the frame down the face (negative: up), in mm (height control). */
+    setFrameDrop(mm) {
+        this.glassesOptions.offset = { ...this.glassesOptions.offset, y: mm };
+    }
+
     setSmoothing(enabled) {
         this.smoothing = enabled;
         this.filters.reset();
@@ -221,10 +231,10 @@ export class TryOnFace {
             if (this.smoothing) {
                 const s = this.filters.filter({
                     x: pose.anchor[0], y: pose.anchor[1], z: pose.anchor[2],
-                    eyeSpan: pose.eyeSpan, yaw: pose.yaw, pitch: pose.pitch, roll: pose.roll
+                    pxPerCm: pose.pxPerCm, yaw: pose.yaw, pitch: pose.pitch, roll: pose.roll
                 }, now);
                 pose = {
-                    ...poseFromAngles({ anchor: [s.x, s.y, s.z], eyeSpan: s.eyeSpan, yaw: s.yaw, pitch: s.pitch, roll: s.roll }),
+                    ...poseFromAngles({ anchor: [s.x, s.y, s.z], pxPerCm: s.pxPerCm, yaw: s.yaw, pitch: s.pitch, roll: s.roll }),
                     fitError: pose.fitError
                 };
             }
@@ -247,6 +257,7 @@ export class TryOnFace {
                 ...this.stats.summary(),
                 pose,
                 frameWidth: placement && placement.width,
+                frameWidthMm: this.glassesOptions.frameWidthMm,
                 motion: {
                     drawn: this.motion.drawn.summary(),
                     fit: this.motion.fit.summary(),

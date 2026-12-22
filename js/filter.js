@@ -18,7 +18,9 @@ export const POSE_SMOOTHING = Object.freeze({
     x: Object.freeze({ minCutoff: 1.5, beta: 0.05, dCutoff: 2 }),
     y: Object.freeze({ minCutoff: 1.5, beta: 0.05, dCutoff: 2 }),
     z: Object.freeze({ minCutoff: 1.5, beta: 0.05, dCutoff: 2 }),
-    eyeSpan: Object.freeze({ minCutoff: 0.5, beta: 0.01, dCutoff: 1 }),
+    // Pixels per cm of the head. Same filter as the earlier eye-span filter
+    // (beta 0.01 per px of eye span), with beta times the 8.89 cm reference eye span.
+    pxPerCm: Object.freeze({ minCutoff: 0.5, beta: 0.089, dCutoff: 1 }),
     yaw: Object.freeze({ minCutoff: 1, beta: 10, dCutoff: 2 }),
     pitch: Object.freeze({ minCutoff: 1, beta: 10, dCutoff: 2 }),
     roll: Object.freeze({ minCutoff: 1, beta: 10, dCutoff: 2 })
