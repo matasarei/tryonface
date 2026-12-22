@@ -1,43 +1,73 @@
-// Tests for the head pose and placement maths, with landmarks built from a
-// small 3D face turned by known angles. Run with: npm test (or node --test test/)
+// Tests for the head pose and placement maths. Run with: npm test
+//
+// The faces here are synthetic: MediaPipe's canonical face mesh (a generic
+// mesh, not a person; see fixtures/canonical-face.mjs), turned by known
+// angles and projected into a 640x480 frame the way MediaPipe reports
+// landmarks. The expressions (blink, squint, raised brows, open mouth) are
+// made-up movements of the eyelid, eye corner, brow, cheek, lip and jaw
+// points, sized like the real thing but not measured from a real face.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
     LANDMARKS, MIN_LANDMARK_COUNT, GLASSES_DEFAULTS,
-    estimatePose, placeGlasses, transformPoint, axesFromAngles, anglesFromAxes, rotate, dot, length, sub
+    estimatePose, estimatePoseFromEyeCorners, fitSimilarity, placeGlasses, transformPoint,
+    axesFromAngles, anglesFromAxes, rotate, dot, length, sub, add, scale, cross
 } from '../js/pose.js';
+import { FIT_WEIGHTS } from '../js/face-model.js';
+import { CANONICAL_FACE, GROUPS } from './fixtures/canonical-face.mjs';
 
 const WIDTH = 640;
 const HEIGHT = 480;
 const DEG = Math.PI / 180;
 
-// Key points of a face in millimetres, in the face frame (x towards the
-// subject's left, y down, z into the head), origin at the nose bridge.
-const FACE_MM = {
-    [LANDMARKS.RIGHT_EYE_OUTER]: [-45, 5, 20],
-    [LANDMARKS.LEFT_EYE_OUTER]: [45, 5, 20],
-    [LANDMARKS.NOSE_BRIDGE]: [0, 0, 0],
-    [LANDMARKS.FOREHEAD]: [0, -70, 15],
-    [LANDMARKS.CHIN]: [0, 110, 15],
-    [LANDMARKS.NOSE_TIP]: [0, 40, -22]
-};
-const PX_PER_MM = 1.6;           // a face about 60 cm from a 640x480 webcam
-const CENTRE = [320, 250, 0];    // where the nose bridge is in the image
+// Live test at f076587: eye span 88.1 px gave a frame 127.7 px wide, looking ahead.
+const EYE_SPAN_PX = 88.1;
+const FRAME_WIDTH_PX = EYE_SPAN_PX * GLASSES_DEFAULTS.widthToEyeSpan;
+const CENTRE = [320, 230, 0];    // where the frame centre is in the image
 
-/** Landmarks as MediaPipe would give them for a face at the given angles. */
-function makeLandmarks({ yaw = 0, pitch = 0, roll = 0, centre = CENTRE, pxPerMm = PX_PER_MM } = {}) {
+// Canonical mesh (cm, y up, z out) in the face frame of pose.js (y down, z in).
+const toFace = ([x, y, z]) => [x, -y, -z];
+
+// The glasses' frame on the neutral mesh, built here independently of
+// face-model.js: x along the outer eye corners, y from forehead to chin,
+// origin at the bridge depth, level with the middle of the eye corners.
+const NEUTRAL = CANONICAL_FACE.map(toFace);
+const MESH_EYE_SPAN = length(sub(NEUTRAL[263], NEUTRAL[33]));
+const FRAME = (() => {
+    const x = scale(sub(NEUTRAL[263], NEUTRAL[33]), 1 / MESH_EYE_SPAN);
+    const down = sub(NEUTRAL[152], NEUTRAL[10]);
+    const yRaw = sub(down, scale(x, dot(down, x)));
+    const y = scale(yRaw, 1 / length(yRaw));
+    const z = cross(x, y);
+    const eyeMiddle = scale(add(NEUTRAL[33], NEUTRAL[263]), 0.5);
+    const d = sub(eyeMiddle, NEUTRAL[168]);
+    const origin = add(NEUTRAL[168], add(scale(x, dot(d, x)), scale(y, dot(d, y))));
+    return { x, y, z, origin };
+})();
+const inFrame = (p) => {
+    const d = sub(p, FRAME.origin);
+    return [dot(d, FRAME.x), dot(d, FRAME.y), dot(d, FRAME.z)];
+};
+
+/**
+ * Landmarks as MediaPipe would give them for the canonical face at the given
+ * angles, with an optional expression applied to the mesh first (in mesh
+ * coordinates) and optional noise in pixels per landmark.
+ */
+function makeLandmarks({
+    yaw = 0, pitch = 0, roll = 0, centre = CENTRE, eyeSpanPx = EYE_SPAN_PX, expression = null, noise = null
+} = {}) {
     const axes = axesFromAngles(yaw, pitch, roll);
-    const project = (mm) => {
-        const r = rotate(axes, mm);
-        const px = [centre[0] + r[0] * pxPerMm, centre[1] + r[1] * pxPerMm, centre[2] + r[2] * pxPerMm];
-        return { x: px[0] / WIDTH, y: px[1] / HEIGHT, z: px[2] / WIDTH, visibility: 0 };
-    };
-    const filler = project([0, 0, 0]);
-    const landmarks = Array.from({ length: 478 }, () => ({ ...filler }));
-    for (const [index, mm] of Object.entries(FACE_MM)) {
-        landmarks[index] = project(mm);
-    }
+    const pxPerCm = eyeSpanPx / MESH_EYE_SPAN;
+    const mesh = expression ? expression(CANONICAL_FACE.map((p) => p.slice())) : CANONICAL_FACE;
+    const landmarks = mesh.map((p, i) => {
+        const px = add(centre, scale(rotate(axes, inFrame(toFace(p))), pxPerCm));
+        const n = noise ? noise(i) : [0, 0, 0];
+        return { x: (px[0] + n[0]) / WIDTH, y: (px[1] + n[1]) / HEIGHT, z: (px[2] + n[2]) / WIDTH };
+    });
+    // The 10 iris points; the pose does not use them.
+    for (let i = 0; i < 10; i++) landmarks.push({ ...landmarks[i < 5 ? 468 - 1 : 0] });
     return { landmarks, axes };
 }
 
@@ -49,9 +79,6 @@ function near(actual, expected, tolerance, message) {
 function nearVec(actual, expected, tolerance, message) {
     actual.forEach((v, i) => near(v, expected[i], tolerance, `${message}[${i}]`));
 }
-
-const EYE_SPAN_PX = 90 * PX_PER_MM;
-const FRAME_WIDTH_PX = EYE_SPAN_PX * GLASSES_DEFAULTS.widthToEyeSpan;
 
 // Corners of the glasses model, one unit wide, in its own three.js frame.
 const MODEL_LEFT_HINGE = [-0.5, 0, 0];   // image left: subject's right
@@ -82,7 +109,24 @@ test('axes follow the documented directions', () => {
     assert.ok(tilt.xAxis[1] > 0.2, 'x axis goes down to the right');
 });
 
-test('looking ahead', () => {
+test('the fit recovers a known rotation, scale and shift', () => {
+    const axes = axesFromAngles(0.4, -0.2, 0.3);
+    const model = [[1, 2, 3], [-2, 0.5, 1], [0, -3, 2], [4, 1, -1], [-1, -1, -2]];
+    const pairs = model.map((m, i) => ({
+        model: m, target: add(scale(rotate(axes, m), 2.5), [10, -4, 7]), weight: 1 + i
+    }));
+    const fit = fitSimilarity(pairs);
+    near(fit.scale, 2.5, 1e-9, 'scale');
+    nearVec(fit.translation, [10, -4, 7], 1e-9, 'translation');
+    nearVec(fit.columns[0], axes.xAxis, 1e-9, 'x axis');
+    nearVec(fit.columns[1], axes.yAxis, 1e-9, 'y axis');
+    nearVec(fit.columns[2], axes.zAxis, 1e-9, 'z axis');
+    near(fit.error, 0, 1e-9, 'error');
+    // The quaternion fit gives a rotation, never a mirror image.
+    near(dot(cross(fit.columns[0], fit.columns[1]), fit.columns[2]), 1, 1e-9, 'right-handed');
+});
+
+test('looking ahead: same place and size as the eye-corner method on a neutral face', () => {
     const { landmarks } = makeLandmarks();
     const pose = estimatePose(landmarks, WIDTH, HEIGHT);
     assert.ok(pose);
@@ -90,15 +134,19 @@ test('looking ahead', () => {
     near(pose.pitch / DEG, 0, 1e-6, 'pitch');
     near(pose.roll / DEG, 0, 1e-6, 'roll');
     near(pose.eyeSpan, EYE_SPAN_PX, 1e-6, 'eye span');
-    // Frame centre: sideways and height of the eye corners, depth of the bridge.
-    nearVec(pose.anchor, [320, 250 + 5 * PX_PER_MM, 0], 1e-6, 'anchor');
+    near(pose.fitError, 0, 1e-6, 'fit error');
+    nearVec(pose.anchor, CENTRE, 1e-6, 'anchor');
 
     const placement = placeGlasses(pose);
     near(placement.width, FRAME_WIDTH_PX, 1e-6, 'frame width');
+    near(placement.width, 127.7, 0.05, 'frame width as in the live test');
+    const old = placeGlasses(estimatePoseFromEyeCorners(landmarks, WIDTH, HEIGHT));
+    nearVec(placement.matrix, old.matrix, 1e-6, 'same matrix as the eye-corner method');
+
     const leftHinge = toImage(transformPoint(placement.matrix, MODEL_LEFT_HINGE));
     const rightHinge = toImage(transformPoint(placement.matrix, MODEL_RIGHT_HINGE));
-    nearVec(leftHinge, [320 - FRAME_WIDTH_PX / 2, 258, 0], 1e-6, 'left hinge');
-    nearVec(rightHinge, [320 + FRAME_WIDTH_PX / 2, 258, 0], 1e-6, 'right hinge');
+    nearVec(leftHinge, [320 - FRAME_WIDTH_PX / 2, 230, 0], 1e-6, 'left hinge');
+    nearVec(rightHinge, [320 + FRAME_WIDTH_PX / 2, 230, 0], 1e-6, 'right hinge');
     // Temples go back into the scene, away from the camera.
     const tip = toImage(transformPoint(placement.matrix, MODEL_TEMPLE_TIP_RIGHT));
     near(tip[2], FRAME_WIDTH_PX, 1e-6, 'temple tip depth');
@@ -106,7 +154,7 @@ test('looking ahead', () => {
 
 for (const [name, yawDeg] of [['turned left', 35], ['turned right', -35], ['turned far left', 60], ['turned far right', -60]]) {
     test(name, () => {
-        const { landmarks, axes } = makeLandmarks({ yaw: yawDeg * DEG });
+        const { landmarks } = makeLandmarks({ yaw: yawDeg * DEG });
         const pose = estimatePose(landmarks, WIDTH, HEIGHT);
         assert.ok(pose);
         // The full turn, not a damped or saturated guess.
@@ -118,10 +166,7 @@ for (const [name, yawDeg] of [['turned left', 35], ['turned right', -35], ['turn
 
         const placement = placeGlasses(pose);
         near(placement.width, FRAME_WIDTH_PX, 1e-6, 'frame width');
-
-        // The frame centre is where the face's own centre point is.
-        const expectedCentre = CENTRE.map((v, i) => v + rotate(axes, [0, 5, 0])[i] * PX_PER_MM);
-        nearVec(toImage(transformPoint(placement.matrix, [0, 0, 0])), expectedCentre, 1e-6, 'centre');
+        nearVec(toImage(transformPoint(placement.matrix, [0, 0, 0])), CENTRE, 1e-6, 'centre');
 
         // The hinges move with the head: projected width is cos(yaw) of the
         // full width, and the hinge on the side the face turns to is further away.
@@ -133,10 +178,11 @@ for (const [name, yawDeg] of [['turned left', 35], ['turned right', -35], ['turn
         } else {
             assert.ok(leftHinge[2] > rightHinge[2], 'subject-right hinge is further from the camera');
         }
-        // Each hinge sits on the line through the matching eye corner, along
-        // the face's own x axis, the same way as when looking ahead.
-        const toEye = sub(rightHinge, leftHinge);
-        near(dot(toEye, pose.xAxis) / length(toEye), 1, 1e-9, 'hinge line along eye line');
+        // The hinge line runs along the face's own eye line.
+        const p = (i) => [landmarks[i].x * WIDTH, landmarks[i].y * HEIGHT, landmarks[i].z * WIDTH];
+        const eyeLine = sub(p(LANDMARKS.LEFT_EYE_OUTER), p(LANDMARKS.RIGHT_EYE_OUTER));
+        const hingeLine = sub(rightHinge, leftHinge);
+        near(dot(eyeLine, hingeLine) / (length(eyeLine) * length(hingeLine)), 1, 1e-9, 'hinge line along eye line');
     });
 }
 
@@ -175,8 +221,8 @@ test('turned, tilted and looking up at once', () => {
 });
 
 test('size follows the distance to the camera', () => {
-    const far = estimatePose(makeLandmarks({ pxPerMm: 0.8 }).landmarks, WIDTH, HEIGHT);
-    const nearFace = estimatePose(makeLandmarks({ pxPerMm: 2.4 }).landmarks, WIDTH, HEIGHT);
+    const far = estimatePose(makeLandmarks({ eyeSpanPx: 44 }).landmarks, WIDTH, HEIGHT);
+    const nearFace = estimatePose(makeLandmarks({ eyeSpanPx: 132 }).landmarks, WIDTH, HEIGHT);
     near(placeGlasses(nearFace).width / placeGlasses(far).width, 3, 1e-9, 'width ratio');
 });
 
@@ -199,4 +245,199 @@ test('bad input gives no pose', () => {
     const broken = makeLandmarks().landmarks;
     broken[LANDMARKS.NOSE_BRIDGE] = { x: NaN, y: 0.5, z: 0 };
     assert.equal(estimatePose(broken, WIDTH, HEIGHT), null);
+});
+
+// ---------------------------------------------------------------------------
+// Expressions. Each one moves mesh points (cm, y up, z out) and leaves the rest.
+
+const EYES = [
+    { outer: 33, inner: 133 },
+    { outer: 263, inner: 362 }
+];
+const BROWS = new Set([...GROUPS.rightBrow, ...GROUPS.leftBrow]);
+const LIPS = new Set(GROUPS.lips);
+const eyeCentre = (eye, mesh) => scale(add(mesh[eye.outer], mesh[eye.inner]), 0.5);
+const OPENING = CANONICAL_FACE[159][1] - CANONICAL_FACE[145][1]; // eye opening, 0.67 cm
+
+/** Close the eyelids by `amount` (1: shut) and pull the eye corners in by `cornerShift` cm. */
+function lids(mesh, amount, cornerShift) {
+    const original = mesh.map((p) => p.slice());
+    for (const eye of EYES) {
+        const c = eyeCentre(eye, original);
+        original.forEach((p, i) => {
+            const dx = Math.abs(p[0] - c[0]);
+            const dy = p[1] - c[1];
+            if (dx > 2.2 || dy < -0.6 || dy > 1.3 || BROWS.has(i)) return;
+            const across = Math.max(0, 1 - Math.max(0, dx - 1.4) / 0.8);
+            if (dy > 0) {
+                // Upper lid and the skin above it down; the lid edge comes down to the eye line.
+                const fall = Math.max(0, 1 - Math.max(0, dy - OPENING / 2) / 0.9);
+                mesh[i][1] -= amount * Math.min(dy, OPENING / 2 + 0.05) * fall * across;
+            } else {
+                mesh[i][1] += amount * 0.1 * across; // lower lid up a little
+            }
+        });
+        for (const corner of [eye.outer, eye.inner]) {
+            const towards = Math.sign(c[0] - original[corner][0]);
+            mesh[corner][0] += towards * cornerShift;
+            mesh[corner][1] -= cornerShift * 0.6;
+        }
+    }
+    return mesh;
+}
+
+const EXPRESSIONS = {
+    blink: (mesh) => lids(mesh, 1, 0.15),
+    squint(mesh) {
+        const original = mesh.map((p) => p.slice());
+        lids(mesh, 0.5, 0.2);
+        for (const eye of EYES) {
+            const c = eyeCentre(eye, original);
+            original.forEach((p, i) => {
+                const dx = Math.abs(p[0] - c[0]);
+                const below = c[1] - p[1];
+                // Cheek under the eye pushed up.
+                if (dx < 2.5 && below > 0.5 && below < 2.5) mesh[i][1] += 0.2 * (1 - (below - 0.5) / 2);
+            });
+        }
+        for (const i of BROWS) mesh[i][1] -= 0.2; // brows pulled down
+        return mesh;
+    },
+    'raised brows'(mesh) {
+        const original = mesh.map((p) => p.slice());
+        original.forEach((p, i) => {
+            const side = Math.max(0, 1 - Math.max(0, Math.abs(p[0]) - 4) / 3);
+            if (BROWS.has(i)) {
+                mesh[i][1] += 0.8;
+            } else if (p[1] > 5) {
+                // Forehead skin moves up, less towards the hairline and the sides.
+                mesh[i][1] += 0.8 * Math.max(0, 1 - (p[1] - 5) / 4) * side;
+            }
+        });
+        // Upper lids follow a little.
+        for (const eye of EYES) {
+            const c = eyeCentre(eye, original);
+            original.forEach((p, i) => {
+                const dy = p[1] - c[1];
+                if (Math.abs(p[0] - c[0]) < 2 && dy > 0.2 && dy < 2 && !BROWS.has(i)) mesh[i][1] += 0.1;
+            });
+        }
+        return mesh;
+    },
+    'open mouth'(mesh) {
+        // The jaw turns 12 degrees about the hinge in front of the ears; the
+        // upper lip moves up 1.5 mm; the cheeks in between follow part way.
+        const hinge = [0, 0.5, -3];
+        const angle = 12 * DEG;
+        const mouthLine = CANONICAL_FACE[61][1];
+        const upperLip = CANONICAL_FACE[13][1];
+        mesh.forEach((p, i) => {
+            let share = 0;
+            if (LIPS.has(i)) share = p[1] < upperLip - 0.2 ? 1 : 0;
+            else if (p[1] <= mouthLine) share = 1;
+            else if (p[1] < -1.5) share = (-1.5 - p[1]) / (-1.5 - mouthLine);
+            if (share > 0) {
+                const a = angle * share;
+                const y = p[1] - hinge[1];
+                const z = p[2] - hinge[2];
+                mesh[i][1] = hinge[1] + y * Math.cos(a) - z * Math.sin(a);
+                mesh[i][2] = hinge[2] + y * Math.sin(a) + z * Math.cos(a);
+            } else if (LIPS.has(i)) {
+                mesh[i][1] += 0.15;
+            }
+        });
+        return mesh;
+    }
+};
+
+/** How far the glasses move between two placements: centre (px), width (px), rotation (deg). */
+function movement(before, after) {
+    const centre = length(sub(after.centre, before.centre));
+    const width = Math.abs(after.width - before.width);
+    // Rotation between the two frames: angle of Ra^T Rb.
+    const cols = (m) => [[m[0], m[1], m[2]], [m[4], m[5], m[6]], [m[8], m[9], m[10]]]
+        .map((c) => scale(c, 1 / length(c)));
+    const a = cols(before.matrix);
+    const b = cols(after.matrix);
+    const trace = dot(a[0], b[0]) + dot(a[1], b[1]) + dot(a[2], b[2]);
+    const rotation = Math.acos(Math.min(1, Math.max(-1, (trace - 1) / 2))) / DEG;
+    return { centre, width, rotation };
+}
+
+const fmt = (m) => `centre ${m.centre.toFixed(2)} px, width ${m.width.toFixed(2)} px, angle ${m.rotation.toFixed(2)}°`;
+
+const EXPRESSION_LIMITS = {
+    // None of the fitted points move in these, so nothing may move at all.
+    blink: { centre: 0.01, width: 0.01, rotation: 0.01 },
+    squint: { centre: 0.01, width: 0.01, rotation: 0.01 },
+    'open mouth': { centre: 0.01, width: 0.01, rotation: 0.01 },
+    // Raised brows also lift the forehead skin, and in this synthetic face a
+    // little at the top of the temples (landmarks 54 and 284).
+    'raised brows': { centre: 0.25, width: 0.2, rotation: 0.05 }
+};
+
+for (const [name, expression] of Object.entries(EXPRESSIONS)) {
+    for (const [view, yaw] of [['looking ahead', 0], ['turned 30°', 30 * DEG]]) {
+        test(`${name}, ${view}: the glasses stay put`, (t) => {
+            const neutral = makeLandmarks({ yaw }).landmarks;
+            const moved = makeLandmarks({ yaw, expression }).landmarks;
+            // The expression really moves the face: the eye corners, brows or chin.
+            const shift = (i) => Math.hypot((moved[i].x - neutral[i].x) * WIDTH, (moved[i].y - neutral[i].y) * HEIGHT);
+            assert.ok(Math.max(shift(33), shift(263), shift(152), shift(105), shift(334)) > 1, 'the face moves');
+
+            const before = movement(
+                placeGlasses(estimatePoseFromEyeCorners(neutral, WIDTH, HEIGHT)),
+                placeGlasses(estimatePoseFromEyeCorners(moved, WIDTH, HEIGHT)));
+            const after = movement(
+                placeGlasses(estimatePose(neutral, WIDTH, HEIGHT)),
+                placeGlasses(estimatePose(moved, WIDTH, HEIGHT)));
+            t.diagnostic(`eye corners and chin (f076587): ${fmt(before)}`);
+            t.diagnostic(`rigid fit: ${fmt(after)}`);
+
+            const limit = EXPRESSION_LIMITS[name];
+            assert.ok(after.centre <= limit.centre, `centre moved ${after.centre} px`);
+            assert.ok(after.width <= limit.width, `width changed ${after.width} px`);
+            assert.ok(after.rotation <= limit.rotation, `turned ${after.rotation}°`);
+        });
+    }
+}
+
+test('the fit leaves out the eyes, brows, mouth, jaw and chin', () => {
+    const moving = new Set([...GROUPS.rightEye, ...GROUPS.leftEye, ...BROWS, ...GROUPS.lips,
+        152, 148, 176, 149, 150, 136, 172, 58, 377, 400, 378, 379, 365, 397, 288, 1, 4]);
+    for (const index of Object.keys(FIT_WEIGHTS)) {
+        assert.ok(!moving.has(Number(index)), `landmark ${index} moves with expressions`);
+    }
+});
+
+test('random landmark noise moves the glasses less than with the eye corners', (t) => {
+    // 0.5 px of noise on every landmark coordinate, 300 frames, fixed seed.
+    let seed = 12345;
+    const random = () => {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        return seed / 2147483648;
+    };
+    const gauss = () => Math.sqrt(-2 * Math.log(random() + 1e-12)) * Math.cos(2 * Math.PI * random());
+    const keys = ['centre', 'width', 'rotation'];
+    const spread = { old: { centre: [], width: [], rotation: [] }, fit: { centre: [], width: [], rotation: [] } };
+    const neutral = makeLandmarks().landmarks;
+    const refOld = placeGlasses(estimatePoseFromEyeCorners(neutral, WIDTH, HEIGHT));
+    const refFit = placeGlasses(estimatePose(neutral, WIDTH, HEIGHT));
+    for (let frame = 0; frame < 300; frame++) {
+        const noise = () => [gauss() * 0.5, gauss() * 0.5, gauss() * 0.5];
+        const noisy = makeLandmarks({ noise }).landmarks;
+        const mOld = movement(refOld, placeGlasses(estimatePoseFromEyeCorners(noisy, WIDTH, HEIGHT)));
+        const mFit = movement(refFit, placeGlasses(estimatePose(noisy, WIDTH, HEIGHT)));
+        for (const key of keys) {
+            spread.old[key].push(mOld[key]);
+            spread.fit[key].push(mFit[key]);
+        }
+    }
+    const rms = (values) => Math.sqrt(values.reduce((s, v) => s + v * v, 0) / values.length);
+    const summary = (s) => Object.fromEntries(keys.map((key) => [key, rms(s[key])]));
+    const old = summary(spread.old);
+    const fit = summary(spread.fit);
+    t.diagnostic(`eye corners and chin, RMS: ${fmt(old)}`);
+    t.diagnostic(`rigid fit, RMS: ${fmt(fit)}`);
+    for (const key of keys) assert.ok(fit[key] < old[key], key);
 });
