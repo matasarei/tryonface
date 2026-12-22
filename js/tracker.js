@@ -85,11 +85,4 @@ export class FaceTracker {
         const landmarks = result.faceLandmarks && result.faceLandmarks.length ? result.faceLandmarks[0] : null;
         return { landmarks, ms };
     }
-
-    close() {
-        if (this.landmarker) {
-            this.landmarker.close();
-            this.landmarker = null;
-        }
-    }
 }

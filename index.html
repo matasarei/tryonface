@@ -190,12 +190,12 @@
     const params = new URLSearchParams(location.search);
     const widthSlider = document.getElementById('widthSlider');
     const dropSlider = document.getElementById('dropSlider');
-    const sliderValue = (param, slider, fallback) => {
+    const sliderValue = (param, fallback) => {
         const value = Number(params.get(param));
         return params.has(param) && Number.isFinite(value) ? value : fallback;
     };
-    widthSlider.value = String(sliderValue('width', widthSlider, GLASSES_DEFAULTS.frameWidthMm));
-    dropSlider.value = String(sliderValue('height', dropSlider, 0));
+    widthSlider.value = String(sliderValue('width', GLASSES_DEFAULTS.frameWidthMm));
+    dropSlider.value = String(sliderValue('height', 0));
     function applySize() {
         const width = Number(widthSlider.value);
         const drop = Number(dropSlider.value);

@@ -203,8 +203,4 @@ export class GlassesRenderer {
         }
         this.renderer.render(this.scene, this.camera);
     }
-
-    dispose() {
-        this.renderer.dispose();
-    }
 }

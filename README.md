@@ -53,9 +53,13 @@ Tick **Debug** (or open the page with `?debug=1`) to see:
   weighted least squares) and places the glasses. Like real glasses, the pose rests only on parts
   of the face that expressions do not move: the nose bridge and ridge, the temples and the sides of
   the head next to the ears (`js/face-model.js`, points from MediaPipe's canonical face model).
-  Eyes, brows, forehead, cheeks, mouth, jaw and chin are left out, so blinking, squinting, raising
-  the brows, talking or opening the mouth do not move, resize or turn the glasses. The size follows
-  the fitted head (frame width in mm times its scale), so it does not shrink when the head turns.
+  Eyes, brows, forehead, cheeks, mouth, jaw and chin are left out, so expressions barely move the
+  glasses. In the synthetic tests a blink, a squint and an open mouth do not move them at all, and
+  raised brows move them 0.17 px. In a live test the glasses moved, within one second, 1.2 px and
+  0.53 degrees while blinking (4.6 px and 0.74 degrees with a pose from the eye corners), and 5.3 px
+  and 1.33 degrees while talking and raising the brows (6.2 px and 5.34 degrees), most likely
+  because the head itself moved. The size follows the fitted head (frame width in mm times its
+  scale), so it does not shrink when the head turns.
 * `js/filter.js` smooths the pose with a One Euro filter. Smoothing is not free: at 30 fps, when the head
   starts turning the glasses trail by up to about 38 / 19 / 9 ms at 15 / 60 / 240 degrees per second
   (sideways movement: 38 / 21 / 10 ms at 40 / 170 / 670 px/s). The settings and these numbers are in
@@ -64,7 +68,7 @@ Tick **Debug** (or open the page with `?debug=1`) to see:
   The temples end where they bend down behind the ear, and fade out when seen almost edge-on.
 
 ## Tests
-Node 20 or later, no packages needed:
+Tested with Node 20, 22, 24 and 26, no packages needed:
 
 ```
 npm test

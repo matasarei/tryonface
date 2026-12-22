@@ -63,18 +63,17 @@ const inFrame = (p) => {
 /**
  * Landmarks as MediaPipe would give them for the canonical face at the given
  * angles, with an optional expression applied to the mesh first (in mesh
- * coordinates) and optional noise in pixels per landmark.
+ * coordinates).
  */
 function makeLandmarks({
-    yaw = 0, pitch = 0, roll = 0, centre = CENTRE, eyeSpanPx = EYE_SPAN_PX, expression = null, noise = null
+    yaw = 0, pitch = 0, roll = 0, centre = CENTRE, eyeSpanPx = EYE_SPAN_PX, expression = null
 } = {}) {
     const axes = axesFromAngles(yaw, pitch, roll);
     const pxPerCm = eyeSpanPx / MESH_EYE_SPAN;
     const mesh = expression ? expression(CANONICAL_FACE.map((p) => p.slice())) : CANONICAL_FACE;
-    const landmarks = mesh.map((p, i) => {
+    const landmarks = mesh.map((p) => {
         const px = add(centre, scale(rotate(axes, inFrame(toFace(p))), pxPerCm));
-        const n = noise ? noise(i) : [0, 0, 0];
-        return { x: (px[0] + n[0]) / WIDTH, y: (px[1] + n[1]) / HEIGHT, z: (px[2] + n[2]) / WIDTH };
+        return { x: px[0] / WIDTH, y: px[1] / HEIGHT, z: px[2] / WIDTH };
     });
     // The 10 iris points; the pose does not use them.
     for (let i = 0; i < 10; i++) landmarks.push({ ...landmarks[i < 5 ? 468 - 1 : 0] });

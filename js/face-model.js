@@ -45,9 +45,8 @@ const CANONICAL = Object.freeze({
     152: [0, -9.403378, 4.264492]
 });
 
-// Weight of each fitted point. With the upper forehead as well, a synthetic
-// brow raise moved the glasses 0.6 px; without it, 0.2 px, for 0.28 px
-// instead of 0.23 px of noise (test/pose.test.mjs).
+// Weight of each fitted point. The upper forehead is left out too: its skin
+// moves when the brows go up (see the raised-brows test in test/pose.test.mjs).
 export const FIT_WEIGHTS = Object.freeze({
     168: 1, 6: 1, 197: 1, 195: 1,
     234: 1, 454: 1, 127: 1, 356: 1, 162: 1, 389: 1, 21: 1, 251: 1, 54: 1, 284: 1
